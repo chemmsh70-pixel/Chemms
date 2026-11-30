@@ -1,5 +1,5 @@
 --// MOBILE CAR CONTROLLER - SPEED + CIRCLE MENU + STEERING FIX
---// + TỰ NÉ VẬT CẢN + NOCLIP VẬT CẢN NHỎ + TỰ LẬT XE
+--// + MẮT AI NÉ VẬT CẢN + NOCLIP VẬT CẢN NHỎ + TỰ LẬT XE
 --// StarterPlayer > StarterPlayerScripts > LocalScript
 
 local Players = game:GetService("Players")
@@ -34,32 +34,43 @@ _G.CarRight = false
 -- SETTINGS TÍNH NĂNG MỚI
 --==================================================
 
--- Chu kỳ quét môi trường (giây). 0.05 = 20 lần/giây, đủ nhạy mà vẫn nhẹ
-local senseInterval = 0.05
-
--- 1) TỰ NÉ VẬT CẢN (bật/tắt bằng nút 🚧)
+-- 1) MẮT AI NÉ VẬT CẢN (bật/tắt bằng nút 🚧)
 local avoidEnabled = false
-local avoidMinLookAhead = 14          -- tầm nhìn phía trước tối thiểu (studs)
-local avoidMaxLookAhead = 70          -- tầm nhìn phía trước tối đa (studs)
-local avoidLookAheadPerSpeed = 0.45   -- xe càng nhanh càng nhìn xa
-local avoidSideMargin = 1.5           -- chừa thêm 2 bên thân xe (studs)
-local avoidScanAngles = {15, 30, 45, 62, 80} -- các góc thử tìm đường thoát (độ)
-local avoidGroundNormalY = 0.65       -- bề mặt thoải hơn mức này = mặt đường/dốc, không phải vật cản
-local avoidCommitTime = 0.6           -- giữ phía né tối thiểu bấy nhiêu giây (chống đổi hướng liên tục)
-local avoidClearHold = 0.3            -- đường phải thoáng liên tục bấy nhiêu giây mới coi là né xong
+local avoidInterval = 1 / 30            -- mắt quét 30 lần/giây
+local avoidMinTrigger = 16              -- tầm báo động tối thiểu (studs)
+local avoidTriggerPerSpeed = 0.35       -- xe càng nhanh càng nhìn xa
+local avoidTriggerPerSpeedSq = 0.002    -- xe rất nhanh thì nhìn xa thêm (cần nhiều quãng để quẹo)
+local avoidMaxTrigger = 360             -- tầm nhìn xa tối đa (studs)
+local avoidMargin = 1.5                 -- chừa thêm 2 bên thân xe (studs)
+local avoidExtraSteps = 2               -- né dư thêm 2 nấc (2 x 7 độ) cho chắc, không né sát vật cản
+local avoidGroundNormalY = 0.65         -- bề mặt thoải hơn mức này = mặt đường/dốc, không phải vật cản
+local avoidMaxTurn = 4.6                -- tốc độ bẻ lái tối đa khi né (rad/giây), tăng = quẹo gắt hơn
+local avoidMinTurn = 1.6                -- tốc độ bẻ lái tối thiểu khi né (lúc chạy cực nhanh)
+local avoidReturnTurn = 2.4             -- tốc độ bẻ lái khi quay về hướng cũ (nhẹ hơn lúc né)
+local avoidMaxLateralAccel = 600        -- giới hạn lực ngang: chạy càng nhanh càng bớt gắt để xe đỡ lật
+local avoidGain = 12                    -- độ dứt khoát: lệch hướng ~23 độ là đánh lái hết cỡ ngay
+local avoidGrip = 14                    -- hướng chạy bám theo mũi xe nhanh cỡ nào khi đang né
+local avoidClearHold = 0.2              -- hướng cũ phải thoáng liên tục bấy nhiêu giây mới quay về
+local avoidCriticalTime = 0.35          -- sắp đâm trong bấy nhiêu giây = khẩn cấp (AI giành quyền lái)
+local avoidSideMemory = 1.2             -- nhớ phía đã né bấy nhiêu giây (chống đổi hướng liên tục)
+local avoidStickySteps = 3              -- phía cũ chỉ kém phía kia <= 3 nấc (21 độ) thì giữ phía cũ
 
 -- 2) NOCLIP VẬT CẢN NHỎ (bật/tắt bằng nút 👻)
 local noclipEnabled = false
-local noclipMaxSize = 7               -- cạnh dài nhất của "vật cản nhỏ" (studs)
-local noclipMinHeight = 0.8           -- phải nhô cao hơn mặt đường bấy nhiêu mới tính là vật cản
-local noclipMinThickness = 0.2        -- cạnh ngắn/cạnh dài nhỏ hơn mức này = tấm mỏng (tường, sàn, cửa) -> KHÔNG xuyên
-local noclipRestoreDelay = 1.2        -- xe rời vật bao nhiêu giây thì trả lại va chạm
+local noclipInterval = 0.05             -- quét noclip 20 lần/giây
+local noclipLookMin = 14                -- tầm nhìn phía trước tối thiểu (studs)
+local noclipLookMax = 70                -- tầm nhìn phía trước tối đa (studs)
+local noclipLookPerSpeed = 0.45         -- xe càng nhanh càng nhìn xa
+local noclipMaxSize = 7                 -- cạnh dài nhất của "vật cản nhỏ" (studs)
+local noclipMinHeight = 0.8             -- phải nhô cao hơn mặt đường bấy nhiêu mới tính là vật cản
+local noclipMinThickness = 0.2          -- cạnh ngắn/cạnh dài nhỏ hơn mức này = tấm mỏng (tường, sàn, cửa) -> KHÔNG xuyên
+local noclipRestoreDelay = 1.2          -- xe rời vật bao nhiêu giây thì trả lại va chạm
 
 -- 3) TỰ LẬT XE (luôn bật, không có menu)
-local flipUpLimit = 0.35              -- UpVector.Y thấp hơn mức này = xe đang lật (nghiêng quá ~70 độ)
-local flipDelay = 0.6                 -- phải ở tư thế lật liên tục bấy nhiêu giây mới tự lật lại
-local flipDuration = 0.35             -- thời gian lật lại
-local flipCooldown = 1.5              -- nghỉ giữa 2 lần lật
+local flipUpLimit = 0.35                -- UpVector.Y thấp hơn mức này = xe đang lật (nghiêng quá ~70 độ)
+local flipDelay = 0.6                   -- phải ở tư thế lật liên tục bấy nhiêu giây mới tự lật lại
+local flipDuration = 0.35               -- thời gian lật lại
+local flipCooldown = 1.5                -- nghỉ giữa 2 lần lật
 
 --==================================================
 -- GUI
@@ -593,7 +604,7 @@ local function signedAngle(a, b)
 	return math.atan2(a:Cross(b).Y, a:Dot(b))
 end
 
--- Tốc độ xoay thân xe (đúng công thức cũ)
+-- Tốc độ xoay thân xe khi lái tay (đúng công thức cũ)
 local function getTurnRate(speed)
 
 	local speedFactor =
@@ -628,7 +639,8 @@ local vehicle = nil
 local currentSeat = nil
 local vehicleRoot = nil
 local leftSeatAt = 0
-local senseTimer = 0
+local noclipTimer = 0
+local avoidTimer = 0
 local lastThrottle = 0
 
 -- Gom toàn bộ phụ tùng của xe (ghế + phần nối cứng/constraint + Model xe nếu không quá lớn)
@@ -797,6 +809,12 @@ local function measureVehicle(seat)
 		end
 	end
 
+	local halfWidth = size.X / 2
+	local halfLength = size.Z / 2
+
+	-- "vòng tròn an toàn" quanh xe, dùng cho mắt AI
+	local radius = math.max(halfWidth + avoidMargin, halfLength * 0.55 + 1)
+
 	return {
 		seat = seat,
 		parts = parts,
@@ -805,9 +823,11 @@ local function measureVehicle(seat)
 		localMin = minV,
 		localCenter = center,
 		size = size,
-		halfWidth = size.X / 2,
-		halfLength = size.Z / 2,
-		rayLocalY = math.min(minV.Y + math.clamp(size.Y * 0.4, 1.2, 3.2), maxV.Y),
+		halfWidth = halfWidth,
+		halfLength = halfLength,
+		radius = radius,
+		frontExtra = math.max(halfLength - radius, 0),
+		rayLocalY = math.min(minV.Y + math.clamp(size.Y * 0.35, 1, 2.4), maxV.Y),
 		corners = corners,
 		nextRefresh = os.clock() + 4
 	}
@@ -968,18 +988,9 @@ local function processNoclipParts(parts, now, groundY, topY, allowNew)
 
 end
 
-local function updateNoclip(seat, now, dir, lookAhead, tilted)
+-- Cao độ thấp nhất / cao nhất của thân xe (tính theo 8 góc nên xe nghiêng vẫn đúng)
+local function getBodyY(seatCF, v)
 
-	local v = vehicle
-
-	if not v then
-		return
-	end
-
-	local seatCF = seat.CFrame
-	local center = seatCF * v.localCenter
-
-	-- cao độ thấp nhất / cao nhất của thân xe (tính theo 8 góc nên xe nghiêng vẫn đúng)
 	local groundY = math.huge
 	local topY = -math.huge
 
@@ -996,6 +1007,23 @@ local function updateNoclip(seat, now, dir, lookAhead, tilted)
 		end
 
 	end
+
+	return groundY, topY
+
+end
+
+local function updateNoclip(seat, now, dir, lookAhead, tilted)
+
+	local v = vehicle
+
+	if not v then
+		return
+	end
+
+	local seatCF = seat.CFrame
+	local center = seatCF * v.localCenter
+
+	local groundY, topY = getBodyY(seatCF, v)
 
 	-- xe đang nghiêng/lật thì không xuyên thêm vật mới (tránh xuyên nhầm mặt đường)
 	local allowNew = noclipEnabled and not tilted
@@ -1046,56 +1074,155 @@ local function updateNoclip(seat, now, dir, lookAhead, tilted)
 end
 
 --==================================================
--- TÍNH NĂNG 1: TỰ NÉ VẬT CẢN
+-- TÍNH NĂNG 1: MẮT AI NÉ VẬT CẢN
 --==================================================
+-- MẮT : bắn ~25 tia như radar (5 tia song song bằng thân xe + quạt 20 tia quét +-105 độ),
+--       mỗi tia trúng vật cản cho ra 1 điểm
+-- NÃO : thử 31 hướng (mỗi hướng cách nhau 7 độ). Hướng nào xe đi được đủ xa mà không đụng
+--       thì "an toàn". Chọn hướng an toàn LỆCH ÍT NHẤT so với hướng ban đầu, cộng thêm chút cho chắc
+-- TAY : bẻ lái dứt khoát NGAY (không lái chậm), ép hướng chạy bám theo mũi xe,
+--       né xong tự quay về hướng cũ. Nếu bị kẹt hết đường thì giảm tốc
 
-local avoidState = "idle"   -- "idle" | "avoiding" | "returning"
-local avoidSide = 0
-local avoidTargetDir = nil
-local avoidOriginalDir = nil
-local avoidCommitUntil = 0
+local AV_K = 15                     -- mỗi phía 15 nấc
+local AV_STEP = math.rad(7)         -- mỗi nấc 7 độ => quét được +-105 độ
+
+local candCos = {}
+local candSin = {}
+
+for k = -AV_K, AV_K do
+	candCos[k + AV_K + 1] = math.cos(k * AV_STEP)
+	candSin[k + AV_K + 1] = math.sin(k * AV_STEP)
+end
+
+local FAN_COUNT = 21                -- 21 tia quạt
+local FAN_MID = (FAN_COUNT - 1) / 2
+local FAN_STEP = math.rad(10.5)     -- cách nhau 10.5 độ => +-105 độ
+
+local fanCos = {}
+local fanSin = {}
+
+for i = 1, FAN_COUNT do
+	fanCos[i] = math.cos((i - 1 - FAN_MID) * FAN_STEP)
+	fanSin[i] = math.sin((i - 1 - FAN_MID) * FAN_STEP)
+end
+
+-- các điểm vật cản mắt nhìn thấy (so với tâm xe: x = phía trước theo hướng gốc, y = bên trái)
+local ptX = {}
+local ptY = {}
+local ptN = 0
+
+-- độ thoáng của 31 hướng
+local clr = {}
+
+local scanGroundY = 0
+local scanTopY = 0
+
+local avoidState = "idle"           -- "idle" | "avoid"
+local avoidRef = nil                -- hướng ban đầu (hướng muốn đi)
+local avoidAngle = 0                -- góc đang né so với hướng ban đầu (dương = trái)
+local avoidSide = 0                 -- phía đã né: 1 = trái, -1 = phải
 local avoidClearSince = nil
 local avoidLastActive = 0
-local avoidTTC = 1
 local avoidCritical = false
-local avoidOverrideUntil = 0
-local avoidSteerSmooth = 0
+local avoidBrake = 1
 
 local function resetAvoidance()
 
 	avoidState = "idle"
-	avoidTargetDir = nil
-	avoidOriginalDir = nil
+	avoidAngle = 0
 	avoidClearSince = nil
 	avoidCritical = false
-	avoidSteerSmooth = 0
+	avoidBrake = 1
 
 end
 
--- Khoảng cách tới vật cản gần nhất trên "hành lang" rộng bằng thân xe (3 tia)
-local function corridorGap(origin, dir, length, halfWidth)
+-- Bắn 1 tia, bỏ qua mặt đường/dốc thoải, thân xe và vật sẽ được noclip cho xuyên qua.
+-- Trả về khoảng cách tới vật cản thật sự (nil nếu không có)
+local function castObstacle(origin, dir, length)
 
-	local best = math.huge
-	local side = UP:Cross(dir)
+	local traveled = 0
 
-	for i = -1, 1 do
+	for _ = 1, 3 do
 
 		local result =
 			workspace:Raycast(
-				origin + side * (i * halfWidth),
-				dir * length,
+				origin + dir * traveled,
+				dir * (length - traveled),
 				rayParams
 			)
 
-		-- bỏ qua mặt đường/dốc thoải và chính phần thân xe
-		if result and result.Normal.Y < avoidGroundNormalY then
+		if not result then
+			return nil
+		end
 
-			local hit = result.Instance
+		local dist = traveled + result.Distance
+		local part = result.Instance
 
-			if not (vehicleRoot and hit.AssemblyRootPart == vehicleRoot) then
+		local skip = result.Normal.Y >= avoidGroundNormalY
 
-				if result.Distance < best then
-					best = result.Distance
+		if not skip
+			and vehicleRoot
+			and not part:IsA("Terrain")
+			and part.AssemblyRootPart == vehicleRoot then
+			skip = true
+		end
+
+		if not skip
+			and noclipEnabled
+			and isNoclipCandidate(part, scanGroundY, scanTopY) then
+			skip = true
+		end
+
+		if not skip then
+			return dist
+		end
+
+		traveled = dist + 0.2
+
+		if traveled >= length then
+			return nil
+		end
+
+	end
+
+	return nil
+
+end
+
+-- Thêm 1 điểm vật cản (toạ độ so với tâm xe) vào danh sách
+local function addPoint(rel, ref, left)
+
+	ptN = ptN + 1
+	ptX[ptN] = rel:Dot(ref)
+	ptY[ptN] = rel:Dot(left)
+
+end
+
+-- Khoảng thoáng (studs) xe đi được theo hướng (cosP, sinP) trước khi đụng điểm gần nhất.
+-- Xe được coi là hình tròn bán kính R quét dọc theo hướng đó.
+local function sweepClear(cosP, sinP, R, cap)
+
+	local best = cap
+	local rr = R * R
+
+	for i = 1, ptN do
+
+		local x = ptX[i]
+		local y = ptY[i]
+
+		local along = x * cosP + y * sinP
+
+		if along > 0 then
+
+			local perp = y * cosP - x * sinP
+			local pp = perp * perp
+
+			if pp < rr then
+
+				local c = along - math.sqrt(rr - pp)
+
+				if c < best then
+					best = c
 				end
 
 			end
@@ -1108,76 +1235,115 @@ local function corridorGap(origin, dir, length, halfWidth)
 
 end
 
--- Thử từng góc về một phía, trả về góc đầu tiên thoáng (hoặc góc ít tệ nhất)
-local function scanSide(origin, dir, sideSign, rayLen, halfW, v, lookAhead)
+-- Chọn hướng thoát: trả về (số nấc, trạng thái)
+-- "clear"   = hướng ban đầu đã thoáng
+-- "side"    = tìm được hướng an toàn lệch ít nhất
+-- "trapped" = không hướng nào đủ thoáng, chọn hướng ít tệ nhất
+local function pickStep(trigger)
 
-	local bestGap = -math.huge
-	local bestAngle = avoidScanAngles[1]
+	local center = AV_K + 1
 
-	for _, deg in ipairs(avoidScanAngles) do
+	if clr[center] >= trigger then
+		return 0, "clear"
+	end
 
-		local candidate = rotateY(dir, sideSign * math.rad(deg))
-		local gap = corridorGap(origin, candidate, rayLen, halfW) - v.halfLength
+	-- góc lệch NHỎ NHẤT còn an toàn ở mỗi phía (mL = trái, mR = phải)
+	local mL = nil
+	local mR = nil
 
-		if gap > bestGap then
-			bestGap = gap
-			bestAngle = deg
+	for m = 1, AV_K do
+
+		if not mL and clr[center + m] >= trigger then
+			mL = m
 		end
 
-		if gap >= lookAhead * 0.9 then
-			return deg, gap, true
+		if not mR and clr[center - m] >= trigger then
+			mR = m
+		end
+
+		if mL and mR then
+			break
 		end
 
 	end
 
-	return bestAngle, bestGap, false
+	local side = nil
 
-end
+	if mL and mR then
 
--- Chọn hướng thoát: ưu tiên góc nhỏ nhất, giữ phía đã chọn để không đổi hướng liên tục
-local function pickEscape(origin, dir, rayLen, halfW, v, lookAhead)
-
-	local angL, gapL, okL = scanSide(origin, dir, 1, rayLen, halfW, v, lookAhead)
-	local angR, gapR, okR = scanSide(origin, dir, -1, rayLen, halfW, v, lookAhead)
-
-	local side
-
-	if okL and okR then
-
-		if avoidSide ~= 0 and math.abs(angL - angR) <= 20 then
-			side = avoidSide
+		-- giữ phía đã né trước đó nếu nó không tệ hơn phía kia quá nhiều
+		if avoidSide == 1 and mL <= mR + avoidStickySteps then
+			side = 1
+		elseif avoidSide == -1 and mR <= mL + avoidStickySteps then
+			side = -1
+		elseif mL < mR then
+			side = 1
+		elseif mR < mL then
+			side = -1
+		elseif clr[center + mL] >= clr[center - mR] then
+			side = 1
 		else
-			side = (angL <= angR) and 1 or -1
+			side = -1
 		end
 
-	elseif okL then
+	elseif mL then
 
 		side = 1
 
-	elseif okR then
+	elseif mR then
 
 		side = -1
 
-	else
+	end
 
-		-- cả hai phía đều bị chặn: chọn phía thoáng hơn
-		if avoidSide ~= 0 and math.abs(gapL - gapR) < 8 then
-			side = avoidSide
-		else
-			side = (gapL >= gapR) and 1 or -1
+	if side then
+
+		local m = (side == 1) and mL or mR
+		local chosen = m
+
+		-- né dư thêm vài nấc cho chắc (nếu hướng đó vẫn thoáng)
+		for extra = avoidExtraSteps, 1, -1 do
+
+			local mm = m + extra
+
+			if mm <= AV_K and clr[center + side * mm] >= trigger then
+				chosen = mm
+				break
+			end
+
+		end
+
+		return side * chosen, "side"
+
+	end
+
+	-- không có hướng nào đủ thoáng: chọn hướng ít tệ nhất (ưu tiên phía đã né)
+	local bestK = 0
+	local bestScore = -math.huge
+
+	for k = -AV_K, AV_K do
+
+		local score =
+			math.min(clr[center + k], trigger)
+			- math.abs(k) * trigger * 0.01
+
+		if avoidSide ~= 0 and k * avoidSide > 0 then
+			score = score + trigger * 0.04
+		end
+
+		if score > bestScore then
+			bestScore = score
+			bestK = k
 		end
 
 	end
 
-	local angle = (side == 1) and angL or angR
-
-	avoidSide = side
-	avoidTargetDir = rotateY(dir, side * math.rad(angle))
+	return bestK, "trapped"
 
 end
 
--- Chạy theo chu kỳ quét: quyết định trạng thái né
-local function updateAvoidance(seat, now, dir, hSpeed, lookAhead)
+-- Chạy theo chu kỳ quét (30 lần/giây): nhìn -> nghĩ -> quyết định hướng cần đi
+local function updateAvoidance(seat, now, moveDir, hSpeed, manualSteer)
 
 	local v = vehicle
 
@@ -1185,155 +1351,201 @@ local function updateAvoidance(seat, now, dir, hSpeed, lookAhead)
 		return
 	end
 
+	-- chưa né, hoặc người chơi đang tự bẻ lái: hướng ban đầu = hướng xe đang đi
+	if avoidState == "idle" or manualSteer ~= 0 or not avoidRef then
+
+		if avoidState ~= "idle" then
+			avoidAngle = 0
+			avoidClearSince = nil
+		end
+
+		avoidRef = moveDir
+
+	end
+
+	local ref = avoidRef
+	local left = UP:Cross(ref)
+
+	local seatCF = seat.CFrame
+
+	scanGroundY, scanTopY = getBodyY(seatCF, v)
+
 	local origin =
-		seat.CFrame * Vector3.new(
+		seatCF * Vector3.new(
 			v.localCenter.X,
 			v.rayLocalY,
 			v.localCenter.Z
 		)
 
-	local halfW = v.halfWidth + avoidSideMargin
-	local rayLen = lookAhead + v.halfLength
+	local R = v.radius
+	local frontExtra = v.frontExtra
 
-	-- khoảng trống phía trước theo hướng xe đang chạy
-	local gap = corridorGap(origin, dir, rayLen, halfW) - v.halfLength
+	-- xe càng nhanh càng phải nhìn xa (cần nhiều quãng đường hơn để quẹo)
+	local trigger =
+		math.clamp(
+			avoidMinTrigger
+			+ hSpeed * avoidTriggerPerSpeed
+			+ hSpeed * hSpeed * avoidTriggerPerSpeedSq,
+			avoidMinTrigger,
+			avoidMaxTrigger
+		)
 
-	avoidTTC = math.max(gap, 0) / math.max(hSpeed, 8)
+	local length = trigger + frontExtra + R + 2
+	local cap = trigger * 4
+
+	--================================================
+	-- MẮT 1: hành lang rộng bằng thân xe (5 tia song song)
+	--================================================
+
+	ptN = 0
+
+	for i = -2, 2 do
+
+		local o = origin + left * (i * 0.5 * R)
+		local d = castObstacle(o, ref, length)
+
+		if d then
+			addPoint(o + ref * d - origin, ref, left)
+		end
+
+	end
 
 	if avoidState == "idle" then
 
-		-- chỉ né khi thật sự có nguy cơ va chạm
-		if gap < lookAhead then
+		local clear0 = sweepClear(1, 0, R, cap) - frontExtra
 
-			if now - avoidLastActive > 1.5 then
-				avoidSide = 0
+		if clear0 >= trigger then
+			return   -- đường thoáng, không cần né
+		end
+
+		-- có nguy cơ va chạm -> bật chế độ né
+		avoidState = "avoid"
+		avoidAngle = 0
+		avoidClearSince = nil
+
+		if now - avoidLastActive > avoidSideMemory then
+			avoidSide = 0
+		end
+
+	end
+
+	avoidLastActive = now
+
+	--================================================
+	-- MẮT 2: quạt 20 tia quét 2 bên (+-105 độ)
+	--================================================
+
+	for i = 1, FAN_COUNT do
+
+		if i - 1 ~= FAN_MID then
+
+			local dir = ref * fanCos[i] + left * fanSin[i]
+			local d = castObstacle(origin, dir, length)
+
+			if d then
+				addPoint(dir * d, ref, left)
 			end
-
-			avoidOriginalDir = dir
-			pickEscape(origin, dir, rayLen, halfW, v, lookAhead)
-
-			avoidState = "avoiding"
-			avoidClearSince = nil
-			avoidCommitUntil = now + avoidCommitTime
-			avoidLastActive = now
 
 		end
 
-	elseif avoidState == "avoiding" then
+	end
 
-		avoidLastActive = now
+	--================================================
+	-- NÃO: đo độ thoáng của từng hướng
+	--================================================
 
-		if gap >= lookAhead * 1.2 then
+	for k = -AV_K, AV_K do
 
-			-- đường đã thoáng: chờ ổn định rồi mới quay về hướng cũ
-			avoidClearSince = avoidClearSince or now
+		local i = k + AV_K + 1
+		local c = sweepClear(candCos[i], candSin[i], R, cap) - frontExtra
 
-			if now - avoidClearSince >= avoidClearHold then
+		clr[i] = (c > 0) and c or 0
 
-				avoidClearSince = nil
+	end
 
-				local off = math.abs(signedAngle(dir, avoidOriginalDir))
+	-- hướng xe đang chạy thật sự (so với hướng ban đầu)
+	local psi = signedAngle(ref, moveDir)
 
-				if off > math.rad(4) then
+	local clearHeading =
+		sweepClear(math.cos(psi), math.sin(psi), R, cap) - frontExtra
 
-					local gapOriginal =
-						corridorGap(origin, avoidOriginalDir, rayLen, halfW) - v.halfLength
+	-- sắp đâm trong chưa tới avoidCriticalTime giây = khẩn cấp
+	avoidCritical = clearHeading < avoidCriticalTime * hSpeed + R
 
-					if gapOriginal >= lookAhead then
-						avoidState = "returning"
-					else
-						avoidState = "idle"   -- hướng cũ còn bị chặn -> giữ hướng hiện tại
-					end
+	local k, status = pickStep(trigger)
 
-				else
+	local newAngle = k * AV_STEP
 
-					avoidState = "idle"
+	if status == "clear" then
 
-				end
+		-- hướng ban đầu đã thoáng: chờ ổn định một chút rồi mới quay về
+		avoidClearSince = avoidClearSince or now
 
-			end
+		if now - avoidClearSince < avoidClearHold then
+			newAngle = avoidAngle
+		end
+
+		avoidBrake = 1
+
+	else
+
+		avoidClearSince = nil
+
+		if k ~= 0 then
+			avoidSide = (k > 0) and 1 or -1
+		end
+
+		if status == "side" then
+
+			avoidBrake = 1
 
 		else
 
-			avoidClearSince = nil
+			-- bị kẹt: không hướng nào đủ thoáng -> giảm tốc để khỏi đâm hết tốc lực
+			avoidBrake =
+				math.clamp(
+					clr[k + AV_K + 1] / (trigger * 0.5),
+					0.15,
+					1
+				)
 
-			-- hết thời gian giữ phía né, hoặc sát vật cản -> tính lại hướng thoát
-			if now >= avoidCommitUntil or gap < lookAhead * 0.35 then
-
-				pickEscape(origin, dir, rayLen, halfW, v, lookAhead)
-				avoidCommitUntil = now + avoidCommitTime
-
-			end
-
-		end
-
-	elseif avoidState == "returning" then
-
-		avoidLastActive = now
-
-		-- quay về mà lại sắp đụng -> bỏ quay về, giữ hướng hiện tại
-		if gap < lookAhead * 0.8 then
-			avoidState = "idle"
 		end
 
 	end
 
-	avoidCritical = avoidState == "avoiding" and gap < lookAhead * 0.45
+	-- cần quẹo thêm thì làm NGAY, quẹo ít lại thì nhả từ từ
+	if newAngle * avoidAngle > 0 and math.abs(newAngle) < math.abs(avoidAngle) then
+		avoidAngle = avoidAngle + (newAngle - avoidAngle) * 0.5
+	else
+		avoidAngle = newAngle
+	end
+
+	-- né xong và xe đã quay lại đúng hướng ban đầu -> thoát chế độ né
+	if status == "clear" and avoidAngle == 0 and math.abs(psi) < math.rad(5) then
+		resetAvoidance()
+	end
 
 end
 
--- Chạy mỗi frame: tính lực lái mượt dựa trên hướng xe hiện tại
-local function getAvoidSteer(heading, hSpeed)
+-- Chạy mỗi frame: tốc độ xoay thân xe cần để hướng mũi xe về hướng AI chọn
+local function getAvoidYaw(moveDir, hSpeed)
 
-	local turnRate = getTurnRate(hSpeed)
+	local target = rotateY(avoidRef, avoidAngle)
+	local err = signedAngle(moveDir, target)
 
-	if avoidState == "avoiding" and avoidTargetDir then
+	local cap =
+		math.clamp(
+			avoidMaxLateralAccel / math.max(hSpeed, 1),
+			avoidMinTurn,
+			avoidMaxTurn
+		)
 
-		local err = signedAngle(heading, avoidTargetDir)
-		local response = math.clamp(avoidTTC * 0.5, 0.12, 0.3)
-
-		return math.clamp(err / (turnRate * response), -1, 1)
-
-	elseif avoidState == "returning" and avoidOriginalDir then
-
-		local err = signedAngle(heading, avoidOriginalDir)
-
-		if math.abs(err) < math.rad(3) then
-			resetAvoidance()   -- đã về đúng hướng ban đầu
-			return 0
-		end
-
-		return math.clamp(err / (turnRate * 0.6), -0.6, 0.6)
-
+	-- đang quay về hướng cũ thì lái nhẹ hơn lúc né
+	if avoidAngle == 0 then
+		cap = math.min(cap, avoidReturnTurn)
 	end
 
-	return 0
-
-end
-
--- Kết hợp lái tay và lái tự động
-local function combineSteer(manual, auto, now)
-
-	if math.abs(auto) < 0.01 then
-		return manual
-	end
-
-	if manual == 0 then
-		return auto
-	end
-
-	-- cùng chiều: giữ lái tay
-	if manual * auto > 0 then
-		return manual
-	end
-
-	-- ngược chiều: chỉ ghi đè khi sắp đâm
-	if avoidCritical or now < avoidOverrideUntil then
-		avoidOverrideUntil = now + 0.4
-		return auto
-	end
-
-	return manual
+	return math.clamp(err * avoidGain, -cap, cap)
 
 end
 
@@ -1510,7 +1722,8 @@ local function resetDriveAssist()
 
 	flipAnim = nil
 	flipTimer = 0
-	senseTimer = 0
+	noclipTimer = 0
+	avoidTimer = 0
 	lastThrottle = 0
 
 end
@@ -1714,7 +1927,7 @@ RunService.Heartbeat:Connect(function(dt)
 	lastThrottle = throttle
 
 	--================================================
-	-- QUÉT MÔI TRƯỜNG (NOCLIP + NÉ VẬT CẢN)
+	-- HƯỚNG ĐI CỦA XE
 	--================================================
 
 	local seatCF = seat.CFrame
@@ -1735,80 +1948,130 @@ RunService.Heartbeat:Connect(function(dt)
 
 	end
 
-	local lookAhead =
-		math.clamp(
-			avoidMinLookAhead + hSpeed * avoidLookAheadPerSpeed,
-			avoidMinLookAhead,
-			avoidMaxLookAhead
-		)
+	--================================================
+	-- NOCLIP (quét trước để mắt AI không coi vật đã xuyên là vật cản)
+	--================================================
 
-	senseTimer = senseTimer + dt
+	noclipTimer = noclipTimer + dt
 
-	if senseTimer >= senseInterval then
+	if noclipTimer >= noclipInterval then
 
-		senseTimer = 0
+		noclipTimer = 0
 
-		-- noclip chạy trước để né vật cản không nhìn thấy vật đã được xuyên
 		if noclipEnabled or noclipCount > 0 then
-			updateNoclip(seat, now, moveDir, lookAhead, tilted)
-		end
 
-		if avoidEnabled and moveDir and throttle ~= 0 and not tilted then
+			local noclipLook =
+				math.clamp(
+					noclipLookMin + hSpeed * noclipLookPerSpeed,
+					noclipLookMin,
+					noclipLookMax
+				)
 
-			updateAvoidance(seat, now, moveDir, hSpeed, lookAhead)
-
-		elseif avoidState ~= "idle" then
-
-			resetAvoidance()
+			updateNoclip(seat, now, moveDir, noclipLook, tilted)
 
 		end
 
 	end
 
 	--================================================
-	-- QUẸO
+	-- MẮT AI NÉ VẬT CẢN
 	--================================================
 
-	local steer = manualSteer
+	local canAvoid =
+		avoidEnabled and moveDir ~= nil and throttle ~= 0 and not tilted
 
-	if avoidEnabled and avoidState ~= "idle" and moveDir then
+	if canAvoid then
 
-		if avoidState == "returning" and manualSteer ~= 0 then
+		avoidTimer = avoidTimer + dt
 
-			-- người chơi tự lái thì trả quyền điều khiển
-			resetAvoidance()
+		if avoidTimer >= avoidInterval then
+
+			avoidTimer = 0
+
+			local ok, err =
+				pcall(
+					updateAvoidance,
+					seat,
+					now,
+					moveDir,
+					hSpeed,
+					manualSteer
+				)
+
+			if not ok then
+
+				-- mắt AI gặp lỗi bất ngờ: tự tắt, xe vẫn lái bình thường
+				avoidEnabled = false
+				setToggleColor(avoidButton, false)
+				resetAvoidance()
+				warn("[MatAI] loi: " .. tostring(err))
+
+			end
+
+		end
+
+	elseif avoidState ~= "idle" then
+
+		resetAvoidance()
+
+	end
+
+	--================================================
+	-- QUẸO (lái tay + AI)
+	--================================================
+
+	local yaw = 0
+	local steerFloat = 0
+	local assist = false
+
+	if manualSteer ~= 0 then
+
+		yaw = manualSteer * getTurnRate(hSpeed)
+		steerFloat = manualSteer
+
+	end
+
+	if canAvoid and avoidState ~= "idle" and avoidRef then
+
+		assist = true
+
+		local autoYaw = getAvoidYaw(moveDir, hSpeed)
+		local useAuto
+
+		if manualSteer == 0 then
+
+			useAuto = true
+
+		elseif manualSteer * autoYaw > 0 then
+
+			-- cùng chiều với người chơi: lấy bên nào bẻ gắt hơn
+			useAuto = math.abs(autoYaw) > math.abs(yaw)
 
 		else
 
-			local auto = getAvoidSteer(moveDir, hSpeed)
+			-- ngược chiều người chơi: chỉ giành lái khi sắp đâm
+			useAuto = avoidCritical
 
-			avoidSteerSmooth =
-				avoidSteerSmooth
-				+ (auto - avoidSteerSmooth) * math.clamp(dt * 14, 0, 1)
+		end
 
-			steer = combineSteer(manualSteer, avoidSteerSmooth, now)
-
+		if useAuto then
+			yaw = autoYaw
+			steerFloat = math.clamp(autoYaw / 2, -1, 1)
 		end
 
 	end
 
-	steer = math.clamp(steer, -1, 1)
+	local steer = 0
 
-	if math.abs(steer) < 0.02 then
-		steer = 0
-	end
-
-	local steerInt = 0
-
-	if steer > 0.1 then
-		steerInt = 1
-	elseif steer < -0.1 then
-		steerInt = -1
+	if steerFloat > 0.1 then
+		steer = 1
+	elseif steerFloat < -0.1 then
+		steer = -1
 	end
 
 	-- VehicleSeat
-	seat.Steer = steerInt
-	seat.SteerFloat = steer
+	seat.SteerFloat = steerFloat
+	seat.Steer = steer
 
 	--================================================
 	-- TIẾN / LÙI
@@ -1840,7 +2103,18 @@ RunService.Heartbeat:Connect(function(dt)
 		horizontalVelocity
 
 	local forwardDirection =
-		seat.CFrame.LookVector
+		seatCF.LookVector
+
+	local forwardRate = acceleration
+	local reverseRate = reverseAcceleration
+	local wantedSpeed = currentSpeed
+
+	-- đang né: hướng chạy bám theo mũi xe nhanh hơn để xe quẹo thật sự
+	if assist then
+		forwardRate = math.max(acceleration, avoidGrip)
+		reverseRate = math.max(reverseAcceleration, avoidGrip)
+		wantedSpeed = currentSpeed * avoidBrake
+	end
 
 	--================================================
 	-- TIẾN
@@ -1850,7 +2124,7 @@ RunService.Heartbeat:Connect(function(dt)
 
 		local wanted =
 			forwardDirection *
-			currentSpeed
+			wantedSpeed
 
 		targetVelocity =
 			horizontalVelocity:Lerp(
@@ -1860,7 +2134,7 @@ RunService.Heartbeat:Connect(function(dt)
 					wanted.Z
 				),
 				math.clamp(
-					acceleration * dt,
+					forwardRate * dt,
 					0,
 					1
 				)
@@ -1874,7 +2148,7 @@ RunService.Heartbeat:Connect(function(dt)
 
 		local wanted =
 			-forwardDirection *
-			currentSpeed
+			wantedSpeed
 
 		targetVelocity =
 			horizontalVelocity:Lerp(
@@ -1884,7 +2158,7 @@ RunService.Heartbeat:Connect(function(dt)
 					wanted.Z
 				),
 				math.clamp(
-					reverseAcceleration * dt,
+					reverseRate * dt,
 					0,
 					1
 				)
@@ -1918,19 +2192,16 @@ RunService.Heartbeat:Connect(function(dt)
 	-- XOAY XE
 	--================================================
 
-	if steer ~= 0 then
-
-		local actualTurnPower =
-			getTurnRate(hSpeed)
+	if math.abs(yaw) > 0.02 then
 
 		local angular =
 			root.AssemblyAngularVelocity
 
-		-- Cùng chiều với steer mới
+		-- Cùng chiều với steer
 		root.AssemblyAngularVelocity =
 			Vector3.new(
 				angular.X,
-				steer * actualTurnPower,
+				yaw,
 				angular.Z
 			)
 
