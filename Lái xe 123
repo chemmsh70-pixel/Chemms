@@ -1,5 +1,5 @@
 --// MOBILE CAR CONTROLLER - SPEED + CIRCLE MENU + STEERING FIX
---// + MẮT AI NÉ VẬT CẢN + NOCLIP VẬT CẢN NHỎ + TỰ LẬT XE
+--// + TỐC ĐỘ XOAY + NHẢY + BAY + ĐI TRÊN TƯỜNG + NOCLIP + TỰ LẬT XE
 --// StarterPlayer > StarterPlayerScripts > LocalScript
 
 local Players = game:GetService("Players")
@@ -19,43 +19,56 @@ local currentSpeed = 100
 local acceleration = 5
 local reverseAcceleration = 4
 
--- Tốc độ quẹo
+-- Tốc độ quẹo (chỉnh bằng menu 🔄)
 local turnPower = 2.8
 local minTurnPower = 0.8
+local minTurnInput = 0.5
+local maxTurnInput = 60
+
+-- giữ đúng tỉ lệ cũ: tốc độ quẹo tối thiểu = turnPower x tỉ lệ này
+local turnMinRatio = minTurnPower / turnPower
 
 local editMode = false
+local inCar = false
 
 _G.CarForward = false
 _G.CarBackward = false
 _G.CarLeft = false
 _G.CarRight = false
+_G.CarFlyUp = false
+_G.CarFlyDown = false
 
 --==================================================
 -- SETTINGS TÍNH NĂNG MỚI
 --==================================================
 
--- 1) MẮT AI NÉ VẬT CẢN (bật/tắt bằng nút 🚧)
-local avoidEnabled = false
-local avoidInterval = 1 / 30            -- mắt quét 30 lần/giây
-local avoidMinTrigger = 16              -- tầm báo động tối thiểu (studs)
-local avoidTriggerPerSpeed = 0.35       -- xe càng nhanh càng nhìn xa
-local avoidTriggerPerSpeedSq = 0.002    -- xe rất nhanh thì nhìn xa thêm (cần nhiều quãng để quẹo)
-local avoidMaxTrigger = 360             -- tầm nhìn xa tối đa (studs)
-local avoidMargin = 1.5                 -- chừa thêm 2 bên thân xe (studs)
-local avoidExtraSteps = 2               -- né dư thêm 2 nấc (2 x 7 độ) cho chắc, không né sát vật cản
-local avoidGroundNormalY = 0.65         -- bề mặt thoải hơn mức này = mặt đường/dốc, không phải vật cản
-local avoidMaxTurn = 4.6                -- tốc độ bẻ lái tối đa khi né (rad/giây), tăng = quẹo gắt hơn
-local avoidMinTurn = 1.6                -- tốc độ bẻ lái tối thiểu khi né (lúc chạy cực nhanh)
-local avoidReturnTurn = 2.4             -- tốc độ bẻ lái khi quay về hướng cũ (nhẹ hơn lúc né)
-local avoidMaxLateralAccel = 600        -- giới hạn lực ngang: chạy càng nhanh càng bớt gắt để xe đỡ lật
-local avoidGain = 12                    -- độ dứt khoát: lệch hướng ~23 độ là đánh lái hết cỡ ngay
-local avoidGrip = 14                    -- hướng chạy bám theo mũi xe nhanh cỡ nào khi đang né
-local avoidClearHold = 0.2              -- hướng cũ phải thoáng liên tục bấy nhiêu giây mới quay về
-local avoidCriticalTime = 0.35          -- sắp đâm trong bấy nhiêu giây = khẩn cấp (AI giành quyền lái)
-local avoidSideMemory = 1.2             -- nhớ phía đã né bấy nhiêu giây (chống đổi hướng liên tục)
-local avoidStickySteps = 3              -- phía cũ chỉ kém phía kia <= 3 nấc (21 độ) thì giữ phía cũ
+-- 1) NHẢY: nút tròn hiện khi lên xe, chỉnh độ cao trong menu ⚙
+local jumpHeight = 35                   -- độ cao nhảy (studs)
+local minJumpHeight = 1
+local maxJumpHeight = 2000
+local jumpCooldown = 0.4                -- nghỉ giữa 2 lần nhảy (giây)
 
--- 2) NOCLIP VẬT CẢN NHỎ (bật/tắt bằng nút 👻)
+-- 2) BAY: bật/tắt bằng nút 🚀 (hiện 2 nút LÊN / XUỐNG)
+local flyEnabled = false
+local flyClimbSpeed = 70                -- tốc độ lên/xuống (studs/giây)
+local flyVerticalRate = 6               -- lên/xuống mượt cỡ nào (càng lớn càng gắt)
+local flyDrag = 1.2                     -- thả ga thì xe trôi chậm dần
+local flyLevelGain = 6                  -- lực giữ xe luôn thẳng khi bay
+
+-- 3) ĐI TRÊN TƯỜNG: bật/tắt bằng nút 🧗
+local wallEnabled = false
+local wallContactGap = 3                -- mũi/bụng xe cách bề mặt trong khoảng này thì bắt đầu bám (studs)
+local wallSameSurface = 0.95            -- bề mặt gần như cùng hướng với xe = cùng một mặt, không đổi
+local wallFloorY = 0.9                  -- bề mặt thoải hơn mức này = mặt đất thường, lái như cũ
+local wallStickSpeed = 20               -- lực ép xe sát vào tường (studs/giây)
+local wallAlignGain = 10                -- xe xoay theo bề mặt nhanh cỡ nào
+local wallAlignMax = 7                  -- tốc độ xoay tối đa khi xe xoay theo bề mặt (rad/giây)
+local wallCoastDamp = 1.5               -- thả ga trên tường thì xe dừng dần
+local wallNormalRate = 14               -- độ mượt khi chuyển từ mặt này sang mặt khác
+local wallCoyote = 0.25                 -- mất bề mặt tạm thời bao lâu thì mới tính là rơi (giây)
+local wallDetachTime = 0.4              -- sau khi nhảy khỏi tường, không bám lại trong khoảng này (giây)
+
+-- 4) NOCLIP VẬT CẢN NHỎ (bật/tắt bằng nút 👻)
 local noclipEnabled = false
 local noclipInterval = 0.05             -- quét noclip 20 lần/giây
 local noclipLookMin = 14                -- tầm nhìn phía trước tối thiểu (studs)
@@ -66,7 +79,7 @@ local noclipMinHeight = 0.8             -- phải nhô cao hơn mặt đường 
 local noclipMinThickness = 0.2          -- cạnh ngắn/cạnh dài nhỏ hơn mức này = tấm mỏng (tường, sàn, cửa) -> KHÔNG xuyên
 local noclipRestoreDelay = 1.2          -- xe rời vật bao nhiêu giây thì trả lại va chạm
 
--- 3) TỰ LẬT XE (luôn bật, không có menu)
+-- 5) TỰ LẬT XE (luôn bật, không có menu)
 local flipUpLimit = 0.35                -- UpVector.Y thấp hơn mức này = xe đang lật (nghiêng quá ~70 độ)
 local flipDelay = 0.6                   -- phải ở tư thế lật liên tục bấy nhiêu giây mới tự lật lại
 local flipDuration = 0.35               -- thời gian lật lại
@@ -150,6 +163,24 @@ local backwardButton =
 		UDim2.new(0.80,0,0.76,0)
 	)
 
+-- nút LÊN / XUỐNG khi bay (chỉ hiện khi bật bay)
+local flyUpButton =
+	createDriveButton(
+		"FlyUpButton",
+		"LÊN",
+		UDim2.new(0.66,0,0.61,0)
+	)
+
+local flyDownButton =
+	createDriveButton(
+		"FlyDownButton",
+		"XUỐNG",
+		UDim2.new(0.66,0,0.76,0)
+	)
+
+flyUpButton.Visible = false
+flyDownButton.Visible = false
+
 --==================================================
 -- MENU TRÒN 5%
 --==================================================
@@ -193,9 +224,26 @@ local function createCircleMenu(name, text, pos)
 end
 
 --==================================================
--- MENU CHỈNH VỊ TRÍ
+-- HÀNG MENU TRÊN CÙNG: 🧗 🚀 🔧 ⚙ 👻 🔄
 --==================================================
 
+-- MENU ĐI TRÊN TƯỜNG (BẬT/TẮT)
+local wallButton =
+	createCircleMenu(
+		"WallMenu",
+		"🧗",
+		UDim2.new(0.30,0,0.10,0)
+	)
+
+-- MENU BAY (BẬT/TẮT)
+local flyButton =
+	createCircleMenu(
+		"FlyMenu",
+		"🚀",
+		UDim2.new(0.38,0,0.10,0)
+	)
+
+-- MENU CHỈNH VỊ TRÍ
 local editButton =
 	createCircleMenu(
 		"EditMenu",
@@ -203,10 +251,7 @@ local editButton =
 		UDim2.new(0.46,0,0.10,0)
 	)
 
---==================================================
--- MENU TỐC ĐỘ
---==================================================
-
+-- MENU TỐC ĐỘ + ĐỘ NHẢY
 local speedButton =
 	createCircleMenu(
 		"SpeedMenu",
@@ -214,21 +259,7 @@ local speedButton =
 		UDim2.new(0.54,0,0.10,0)
 	)
 
---==================================================
--- MENU NÉ VẬT CẢN (BẬT/TẮT) - BÊN TRÁI 🔧
---==================================================
-
-local avoidButton =
-	createCircleMenu(
-		"AvoidMenu",
-		"🚧",
-		UDim2.new(0.38,0,0.10,0)
-	)
-
---==================================================
--- MENU NOCLIP VẬT CẢN NHỎ (BẬT/TẮT) - BÊN PHẢI ⚙
---==================================================
-
+-- MENU NOCLIP VẬT CẢN NHỎ (BẬT/TẮT)
 local noclipButton =
 	createCircleMenu(
 		"NoclipMenu",
@@ -236,142 +267,380 @@ local noclipButton =
 		UDim2.new(0.62,0,0.10,0)
 	)
 
---==================================================
--- SPEED PANEL
---==================================================
+-- MENU TỐC ĐỘ XOAY XE
+local turnButton =
+	createCircleMenu(
+		"TurnMenu",
+		"🔄",
+		UDim2.new(0.70,0,0.10,0)
+	)
 
-local speedPanel = Instance.new("Frame")
+-- NÚT NHẢY: chỉ hiện khi đang ngồi trên xe
+local jumpButton =
+	createCircleMenu(
+		"JumpMenu",
+		"NHẢY",
+		UDim2.new(0.725,0,0.67,0)
+	)
 
-speedPanel.Name = "SpeedPanel"
-
-speedPanel.Size = UDim2.new(0.60,0,0.26,0)
-speedPanel.Position = UDim2.new(0.20,0,0.37,0)
-
-speedPanel.BackgroundColor3 =
-	Color3.fromRGB(25,25,25)
-
-speedPanel.BackgroundTransparency = 0.03
-
-speedPanel.Visible = false
-speedPanel.Active = true
-speedPanel.ZIndex = 1000
-
-speedPanel.Parent = gui
-
-local panelCorner = Instance.new("UICorner")
-panelCorner.CornerRadius = UDim.new(0,20)
-panelCorner.Parent = speedPanel
+jumpButton.Size = UDim2.new(0.075,0,0.075,0)
+jumpButton.Visible = false
 
 --==================================================
--- TITLE
+-- MÀU NÚT BẬT/TẮT + ẨN/HIỆN NÚT THEO TRẠNG THÁI
 --==================================================
 
-local speedTitle = Instance.new("TextLabel")
+local function setToggleColor(button, enabled)
 
-speedTitle.Text = "NHẬP TỐC ĐỘ"
+	if enabled then
 
-speedTitle.Size = UDim2.new(0.9,0,0.20,0)
-speedTitle.Position = UDim2.new(0.05,0,0.04,0)
+		button.BackgroundColor3 =
+			Color3.fromRGB(0,130,70)
 
-speedTitle.BackgroundTransparency = 1
+	else
 
-speedTitle.TextColor3 = Color3.new(1,1,1)
-speedTitle.TextScaled = true
-speedTitle.Font = Enum.Font.GothamBold
+		button.BackgroundColor3 =
+			Color3.fromRGB(30,30,30)
 
-speedTitle.ZIndex = 1001
-speedTitle.Parent = speedPanel
+	end
 
---==================================================
--- TEXTBOX
---==================================================
+end
 
-local speedBox = Instance.new("TextBox")
+-- Nút NHẢY hiện khi ngồi trên xe (bật bay thì đổi thành LÊN / XUỐNG).
+-- Đang bật chế độ chỉnh vị trí thì hiện hết để ông kéo.
+local function refreshControlVisibility()
 
-speedBox.Text = tostring(currentSpeed)
-speedBox.PlaceholderText = "Nhập số tốc độ"
+	local show = inCar or editMode
 
-speedBox.Size = UDim2.new(0.72,0,0.24,0)
-speedBox.Position = UDim2.new(0.14,0,0.30,0)
+	jumpButton.Visible = show and not flyEnabled
+	flyUpButton.Visible = show and flyEnabled
+	flyDownButton.Visible = show and flyEnabled
 
-speedBox.BackgroundColor3 =
-	Color3.fromRGB(55,55,55)
+	if not (show and flyEnabled) then
 
-speedBox.TextColor3 = Color3.new(1,1,1)
+		_G.CarFlyUp = false
+		_G.CarFlyDown = false
 
-speedBox.TextScaled = true
-speedBox.Font = Enum.Font.GothamBold
+		flyUpButton.BackgroundColor3 = Color3.fromRGB(30,30,30)
+		flyDownButton.BackgroundColor3 = Color3.fromRGB(30,30,30)
 
-speedBox.ClearTextOnFocus = false
-speedBox.Active = true
-speedBox.Selectable = true
+	end
 
-speedBox.ZIndex = 1001
-speedBox.Parent = speedPanel
-
-local boxCorner = Instance.new("UICorner")
-boxCorner.CornerRadius = UDim.new(0,12)
-boxCorner.Parent = speedBox
+end
 
 --==================================================
--- OK
+-- BẢNG NHẬP SỐ (dùng chung: tốc độ + độ nhảy, tốc độ xoay)
 --==================================================
 
-local okButton = Instance.new("TextButton")
+local panels = {}
 
-okButton.Text = "Xong"
+local function createInputPanel(name, title, fields)
 
-okButton.Size = UDim2.new(0.34,0,0.21,0)
-okButton.Position = UDim2.new(0.12,0,0.68,0)
+	local count = #fields
 
-okButton.BackgroundColor3 =
-	Color3.fromRGB(0,130,70)
+	local rowH = 0.07        -- chiều cao mỗi hàng (tỉ lệ màn hình)
+	local gap = 0.02
+	local pad = 0.03
 
-okButton.TextColor3 = Color3.new(1,1,1)
+	local panelH = pad + rowH + gap + count * (rowH + gap) + rowH + pad
 
-okButton.TextScaled = true
-okButton.Font = Enum.Font.GothamBold
+	local panel = Instance.new("Frame")
 
-okButton.Active = true
-okButton.ZIndex = 1001
+	panel.Name = name
 
-okButton.Parent = speedPanel
+	panel.Size = UDim2.new(0.60, 0, panelH, 0)
+	panel.Position = UDim2.new(0.20, 0, 0.14, 0)
 
-local okCorner = Instance.new("UICorner")
-okCorner.CornerRadius = UDim.new(0,12)
-okCorner.Parent = okButton
+	panel.BackgroundColor3 =
+		Color3.fromRGB(25,25,25)
 
---==================================================
--- CANCEL
---==================================================
+	panel.BackgroundTransparency = 0.03
 
-local cancelButton = Instance.new("TextButton")
+	panel.Visible = false
+	panel.Active = true
+	panel.ZIndex = 1000
 
-cancelButton.Text = "Hủy"
+	panel.Parent = gui
 
-cancelButton.Size = UDim2.new(0.34,0,0.21,0)
-cancelButton.Position = UDim2.new(0.54,0,0.68,0)
+	local panelCorner = Instance.new("UICorner")
+	panelCorner.CornerRadius = UDim.new(0,20)
+	panelCorner.Parent = panel
 
-cancelButton.BackgroundColor3 =
-	Color3.fromRGB(100,40,40)
+	--================================================
+	-- TITLE
+	--================================================
 
-cancelButton.TextColor3 = Color3.new(1,1,1)
+	local titleLabel = Instance.new("TextLabel")
 
-cancelButton.TextScaled = true
-cancelButton.Font = Enum.Font.GothamBold
+	titleLabel.Text = title
 
-cancelButton.Active = true
-cancelButton.ZIndex = 1001
+	titleLabel.Size = UDim2.new(0.9, 0, rowH / panelH, 0)
+	titleLabel.Position = UDim2.new(0.05, 0, pad / panelH, 0)
 
-cancelButton.Parent = speedPanel
+	titleLabel.BackgroundTransparency = 1
 
-local cancelCorner = Instance.new("UICorner")
-cancelCorner.CornerRadius = UDim.new(0,12)
-cancelCorner.Parent = cancelButton
+	titleLabel.TextColor3 = Color3.new(1,1,1)
+	titleLabel.TextScaled = true
+	titleLabel.Font = Enum.Font.GothamBold
 
---==================================================
--- MỞ MENU TỐC ĐỘ
---==================================================
+	titleLabel.ZIndex = 1001
+	titleLabel.Parent = panel
+
+	--================================================
+	-- CÁC Ô NHẬP SỐ
+	--================================================
+
+	local boxes = {}
+
+	for i, field in ipairs(fields) do
+
+		local y = (pad + rowH + gap + (i - 1) * (rowH + gap)) / panelH
+
+		local label = Instance.new("TextLabel")
+
+		label.Text = field.label
+
+		label.Size = UDim2.new(0.40, 0, rowH / panelH, 0)
+		label.Position = UDim2.new(0.05, 0, y, 0)
+
+		label.BackgroundTransparency = 1
+
+		label.TextColor3 = Color3.new(1,1,1)
+		label.TextScaled = true
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.Font = Enum.Font.GothamBold
+
+		label.ZIndex = 1001
+		label.Parent = panel
+
+		local box = Instance.new("TextBox")
+
+		box.Text = ""
+		box.PlaceholderText = "Nhập số"
+
+		box.Size = UDim2.new(0.48, 0, rowH / panelH, 0)
+		box.Position = UDim2.new(0.47, 0, y, 0)
+
+		box.BackgroundColor3 =
+			Color3.fromRGB(55,55,55)
+
+		box.TextColor3 = Color3.new(1,1,1)
+
+		box.TextScaled = true
+		box.Font = Enum.Font.GothamBold
+
+		box.ClearTextOnFocus = false
+		box.Active = true
+		box.Selectable = true
+
+		box.ZIndex = 1001
+		box.Parent = panel
+
+		local boxCorner = Instance.new("UICorner")
+		boxCorner.CornerRadius = UDim.new(0,12)
+		boxCorner.Parent = box
+
+		boxes[i] = box
+
+	end
+
+	--================================================
+	-- NÚT XONG / HỦY
+	--================================================
+
+	local by = (pad + rowH + gap + count * (rowH + gap)) / panelH
+
+	local okBtn = Instance.new("TextButton")
+
+	okBtn.Text = "Xong"
+
+	okBtn.Size = UDim2.new(0.34, 0, rowH / panelH, 0)
+	okBtn.Position = UDim2.new(0.12, 0, by, 0)
+
+	okBtn.BackgroundColor3 =
+		Color3.fromRGB(0,130,70)
+
+	okBtn.TextColor3 = Color3.new(1,1,1)
+
+	okBtn.TextScaled = true
+	okBtn.Font = Enum.Font.GothamBold
+
+	okBtn.Active = true
+	okBtn.ZIndex = 1001
+
+	okBtn.Parent = panel
+
+	local okCorner = Instance.new("UICorner")
+	okCorner.CornerRadius = UDim.new(0,12)
+	okCorner.Parent = okBtn
+
+	local cancelBtn = Instance.new("TextButton")
+
+	cancelBtn.Text = "Hủy"
+
+	cancelBtn.Size = UDim2.new(0.34, 0, rowH / panelH, 0)
+	cancelBtn.Position = UDim2.new(0.54, 0, by, 0)
+
+	cancelBtn.BackgroundColor3 =
+		Color3.fromRGB(100,40,40)
+
+	cancelBtn.TextColor3 = Color3.new(1,1,1)
+
+	cancelBtn.TextScaled = true
+	cancelBtn.Font = Enum.Font.GothamBold
+
+	cancelBtn.Active = true
+	cancelBtn.ZIndex = 1001
+
+	cancelBtn.Parent = panel
+
+	local cancelCorner = Instance.new("UICorner")
+	cancelCorner.CornerRadius = UDim.new(0,12)
+	cancelCorner.Parent = cancelBtn
+
+	--================================================
+	-- ĐÓNG / LƯU / MỞ
+	--================================================
+
+	local function closePanel()
+
+		panel.Visible = false
+
+		for _, box in ipairs(boxes) do
+
+			pcall(function()
+				box:ReleaseFocus()
+			end)
+
+		end
+
+	end
+
+	local function savePanel()
+
+		for i, field in ipairs(fields) do
+
+			local number = tonumber(boxes[i].Text)
+
+			if number
+				and number == number
+				and math.abs(number) ~= math.huge then
+
+				field.apply(number)
+
+			end
+
+		end
+
+		closePanel()
+
+	end
+
+	local function openPanel()
+
+		-- đóng các bảng khác cho khỏi chồng lên nhau
+		for _, close in ipairs(panels) do
+			close()
+		end
+
+		for i, field in ipairs(fields) do
+			boxes[i].Text = tostring(field.get())
+		end
+
+		panel.Visible = true
+
+		task.wait(0.1)
+
+		boxes[1]:CaptureFocus()
+
+	end
+
+	okBtn.Activated:Connect(savePanel)
+	cancelBtn.Activated:Connect(closePanel)
+
+	for i, box in ipairs(boxes) do
+
+		box.FocusLost:Connect(function(enterPressed)
+
+			if enterPressed then
+
+				if i == #boxes then
+					savePanel()
+				else
+					boxes[i + 1]:CaptureFocus()
+				end
+
+			end
+
+		end)
+
+	end
+
+	panels[#panels + 1] = closePanel
+
+	return openPanel
+
+end
+
+-- BẢNG ⚙: tốc độ xe + độ nhảy cao
+local openSpeedPanel =
+	createInputPanel(
+		"SpeedPanel",
+		"CÀI ĐẶT XE",
+		{
+			{
+				label = "Tốc độ xe:",
+				get = function()
+					return currentSpeed
+				end,
+				apply = function(number)
+					currentSpeed =
+						math.clamp(
+							math.floor(number),
+							minSpeed,
+							maxSpeedLimit
+						)
+				end
+			},
+			{
+				label = "Độ nhảy cao:",
+				get = function()
+					return jumpHeight
+				end,
+				apply = function(number)
+					jumpHeight =
+						math.clamp(
+							number,
+							minJumpHeight,
+							maxJumpHeight
+						)
+				end
+			}
+		}
+	)
+
+-- BẢNG 🔄: tốc độ xoay xe
+local openTurnPanel =
+	createInputPanel(
+		"TurnPanel",
+		"TỐC ĐỘ XOAY XE",
+		{
+			{
+				label = "Tốc độ xoay:",
+				get = function()
+					return turnPower
+				end,
+				apply = function(number)
+					turnPower =
+						math.clamp(
+							number,
+							minTurnInput,
+							maxTurnInput
+						)
+				end
+			}
+		}
+	)
 
 speedButton.Activated:Connect(function()
 
@@ -379,60 +648,17 @@ speedButton.Activated:Connect(function()
 		return
 	end
 
-	speedPanel.Visible = true
-	speedBox.Text = tostring(currentSpeed)
-
-	task.wait(0.1)
-
-	speedBox:CaptureFocus()
+	openSpeedPanel()
 
 end)
 
---==================================================
--- LƯU TỐC ĐỘ
---==================================================
+turnButton.Activated:Connect(function()
 
-local function saveSpeed()
-
-	local number = tonumber(speedBox.Text)
-
-	if number then
-
-		number = math.floor(number)
-
-		currentSpeed =
-			math.clamp(
-				number,
-				minSpeed,
-				maxSpeedLimit
-			)
+	if editMode then
+		return
 	end
 
-	speedPanel.Visible = false
-
-	pcall(function()
-		speedBox:ReleaseFocus()
-	end)
-
-end
-
-okButton.Activated:Connect(saveSpeed)
-
-cancelButton.Activated:Connect(function()
-
-	speedPanel.Visible = false
-
-	pcall(function()
-		speedBox:ReleaseFocus()
-	end)
-
-end)
-
-speedBox.FocusLost:Connect(function(enterPressed)
-
-	if enterPressed then
-		saveSpeed()
-	end
+	openTurnPanel()
 
 end)
 
@@ -506,6 +732,9 @@ makeDraggable(leftButton)
 makeDraggable(rightButton)
 makeDraggable(forwardButton)
 makeDraggable(backwardButton)
+makeDraggable(jumpButton)
+makeDraggable(flyUpButton)
+makeDraggable(flyDownButton)
 
 --==================================================
 -- EDIT MODE
@@ -526,6 +755,8 @@ editButton.Activated:Connect(function()
 			Color3.fromRGB(30,30,30)
 
 	end
+
+	refreshControlVisibility()
 
 end)
 
@@ -574,9 +805,11 @@ setupDriveButton(forwardButton, "CarForward")
 setupDriveButton(backwardButton, "CarBackward")
 setupDriveButton(leftButton, "CarLeft")
 setupDriveButton(rightButton, "CarRight")
+setupDriveButton(flyUpButton, "CarFlyUp")
+setupDriveButton(flyDownButton, "CarFlyDown")
 
 --==================================================
--- HỖ TRỢ LÁI: HÀM TIỆN ÍCH
+-- HÀM TIỆN ÍCH
 --==================================================
 
 local UP = Vector3.new(0, 1, 0)
@@ -594,17 +827,7 @@ local function flatten(v)
 
 end
 
--- Xoay vector quanh trục Y (góc dương = quẹo trái, giống steer = 1 ở script gốc)
-local function rotateY(v, angle)
-	return CFrame.Angles(0, angle, 0):VectorToWorldSpace(v)
-end
-
--- Góc từ a sang b quanh trục Y (dương = b nằm bên trái a)
-local function signedAngle(a, b)
-	return math.atan2(a:Cross(b).Y, a:Dot(b))
-end
-
--- Tốc độ xoay thân xe khi lái tay (đúng công thức cũ)
+-- Tốc độ xoay thân xe khi lái tay (đúng công thức cũ, nhưng theo menu 🔄)
 local function getTurnRate(speed)
 
 	local speedFactor =
@@ -615,14 +838,14 @@ local function getTurnRate(speed)
 		)
 
 	return math.max(
-		minTurnPower,
+		turnPower * turnMinRatio,
 		turnPower * speedFactor
 	)
 
 end
 
 --==================================================
--- HỖ TRỢ LÁI: THÔNG TIN XE
+-- THÔNG TIN XE
 --==================================================
 
 local rayParams = RaycastParams.new()
@@ -637,11 +860,8 @@ overlapParams.RespectCanCollide = false
 
 local vehicle = nil
 local currentSeat = nil
-local vehicleRoot = nil
 local leftSeatAt = 0
 local noclipTimer = 0
-local avoidTimer = 0
-local lastThrottle = 0
 
 -- Gom toàn bộ phụ tùng của xe (ghế + phần nối cứng/constraint + Model xe nếu không quá lớn)
 local function collectVehicleParts(seat)
@@ -809,12 +1029,6 @@ local function measureVehicle(seat)
 		end
 	end
 
-	local halfWidth = size.X / 2
-	local halfLength = size.Z / 2
-
-	-- "vòng tròn an toàn" quanh xe, dùng cho mắt AI
-	local radius = math.max(halfWidth + avoidMargin, halfLength * 0.55 + 1)
-
 	return {
 		seat = seat,
 		parts = parts,
@@ -823,11 +1037,7 @@ local function measureVehicle(seat)
 		localMin = minV,
 		localCenter = center,
 		size = size,
-		halfWidth = halfWidth,
-		halfLength = halfLength,
-		radius = radius,
-		frontExtra = math.max(halfLength - radius, 0),
-		rayLocalY = math.min(minV.Y + math.clamp(size.Y * 0.35, 1, 2.4), maxV.Y),
+		halfLength = size.Z / 2,
 		corners = corners,
 		nextRefresh = os.clock() + 4
 	}
@@ -848,8 +1058,67 @@ local function refreshVehicleFilter(v)
 
 end
 
+-- Các cụm vật lý của xe (thân + bánh nối bằng constraint) để di chuyển/nhảy đồng loạt
+local function getVehicleRoots(v)
+
+	local roots = {}
+	local set = {}
+
+	for _, part in ipairs(v.parts) do
+
+		if part.Parent then
+
+			local r = part.AssemblyRootPart
+
+			if r and not set[r] and not r.Anchored then
+				set[r] = true
+				roots[#roots + 1] = r
+			end
+
+		end
+
+	end
+
+	return roots
+
+end
+
 --==================================================
--- TÍNH NĂNG 2: NOCLIP VẬT CẢN NHỎ
+-- TRỌNG LỰC: bay / bám tường thì tắt, xuống đất hoặc xuống xe thì trả lại
+--==================================================
+
+local normalGravity = 196.2
+local gravityOverridden = false
+
+local function setZeroGravity(active)
+
+	if active then
+
+		if not gravityOverridden then
+
+			if workspace.Gravity > 1 then
+				normalGravity = workspace.Gravity
+			end
+
+			gravityOverridden = true
+
+		end
+
+		if workspace.Gravity ~= 0 then
+			workspace.Gravity = 0
+		end
+
+	elseif gravityOverridden then
+
+		gravityOverridden = false
+		workspace.Gravity = normalGravity
+
+	end
+
+end
+
+--==================================================
+-- NOCLIP VẬT CẢN NHỎ
 --==================================================
 
 local noclipSet = {}   -- [part] = thời điểm lần cuối còn nằm gần xe
@@ -1074,483 +1343,133 @@ local function updateNoclip(seat, now, dir, lookAhead, tilted)
 end
 
 --==================================================
--- TÍNH NĂNG 1: MẮT AI NÉ VẬT CẢN
+-- BAY + ĐI TRÊN TƯỜNG: TRẠNG THÁI
 --==================================================
--- MẮT : bắn ~25 tia như radar (5 tia song song bằng thân xe + quạt 20 tia quét +-105 độ),
---       mỗi tia trúng vật cản cho ra 1 điểm
--- NÃO : thử 31 hướng (mỗi hướng cách nhau 7 độ). Hướng nào xe đi được đủ xa mà không đụng
---       thì "an toàn". Chọn hướng an toàn LỆCH ÍT NHẤT so với hướng ban đầu, cộng thêm chút cho chắc
--- TAY : bẻ lái dứt khoát NGAY (không lái chậm), ép hướng chạy bám theo mũi xe,
---       né xong tự quay về hướng cũ. Nếu bị kẹt hết đường thì giảm tốc
 
-local AV_K = 15                     -- mỗi phía 15 nấc
-local AV_STEP = math.rad(7)         -- mỗi nấc 7 độ => quét được +-105 độ
+local flyVy = nil              -- vận tốc lên/xuống đang ra lệnh khi bay
 
-local candCos = {}
-local candSin = {}
+local wallNormal = nil         -- hướng "lên" của bề mặt đang bám (đã làm mượt)
+local wallLostAt = 0
+local wallDetachUntil = 0
+local onWall = false           -- true = đang bám tường/dốc/trần (không phải mặt đất bằng)
 
-for k = -AV_K, AV_K do
-	candCos[k + AV_K + 1] = math.cos(k * AV_STEP)
-	candSin[k + AV_K + 1] = math.sin(k * AV_STEP)
-end
+local function resetWall()
 
-local FAN_COUNT = 21                -- 21 tia quạt
-local FAN_MID = (FAN_COUNT - 1) / 2
-local FAN_STEP = math.rad(10.5)     -- cách nhau 10.5 độ => +-105 độ
-
-local fanCos = {}
-local fanSin = {}
-
-for i = 1, FAN_COUNT do
-	fanCos[i] = math.cos((i - 1 - FAN_MID) * FAN_STEP)
-	fanSin[i] = math.sin((i - 1 - FAN_MID) * FAN_STEP)
-end
-
--- các điểm vật cản mắt nhìn thấy (so với tâm xe: x = phía trước theo hướng gốc, y = bên trái)
-local ptX = {}
-local ptY = {}
-local ptN = 0
-
--- độ thoáng của 31 hướng
-local clr = {}
-
-local scanGroundY = 0
-local scanTopY = 0
-
-local avoidState = "idle"           -- "idle" | "avoid"
-local avoidRef = nil                -- hướng ban đầu (hướng muốn đi)
-local avoidAngle = 0                -- góc đang né so với hướng ban đầu (dương = trái)
-local avoidSide = 0                 -- phía đã né: 1 = trái, -1 = phải
-local avoidClearSince = nil
-local avoidLastActive = 0
-local avoidCritical = false
-local avoidBrake = 1
-
-local function resetAvoidance()
-
-	avoidState = "idle"
-	avoidAngle = 0
-	avoidClearSince = nil
-	avoidCritical = false
-	avoidBrake = 1
+	wallNormal = nil
+	onWall = false
+	wallLostAt = 0
 
 end
 
--- Bắn 1 tia, bỏ qua mặt đường/dốc thoải, thân xe và vật sẽ được noclip cho xuyên qua.
--- Trả về khoảng cách tới vật cản thật sự (nil nếu không có)
-local function castObstacle(origin, dir, length)
-
-	local traveled = 0
-
-	for _ = 1, 3 do
-
-		local result =
-			workspace:Raycast(
-				origin + dir * traveled,
-				dir * (length - traveled),
-				rayParams
-			)
-
-		if not result then
-			return nil
-		end
-
-		local dist = traveled + result.Distance
-		local part = result.Instance
-
-		local skip = result.Normal.Y >= avoidGroundNormalY
-
-		if not skip
-			and vehicleRoot
-			and not part:IsA("Terrain")
-			and part.AssemblyRootPart == vehicleRoot then
-			skip = true
-		end
-
-		if not skip
-			and noclipEnabled
-			and isNoclipCandidate(part, scanGroundY, scanTopY) then
-			skip = true
-		end
-
-		if not skip then
-			return dist
-		end
-
-		traveled = dist + 0.2
-
-		if traveled >= length then
-			return nil
-		end
-
-	end
-
-	return nil
-
-end
-
--- Thêm 1 điểm vật cản (toạ độ so với tâm xe) vào danh sách
-local function addPoint(rel, ref, left)
-
-	ptN = ptN + 1
-	ptX[ptN] = rel:Dot(ref)
-	ptY[ptN] = rel:Dot(left)
-
-end
-
--- Khoảng thoáng (studs) xe đi được theo hướng (cosP, sinP) trước khi đụng điểm gần nhất.
--- Xe được coi là hình tròn bán kính R quét dọc theo hướng đó.
-local function sweepClear(cosP, sinP, R, cap)
-
-	local best = cap
-	local rr = R * R
-
-	for i = 1, ptN do
-
-		local x = ptX[i]
-		local y = ptY[i]
-
-		local along = x * cosP + y * sinP
-
-		if along > 0 then
-
-			local perp = y * cosP - x * sinP
-			local pp = perp * perp
-
-			if pp < rr then
-
-				local c = along - math.sqrt(rr - pp)
-
-				if c < best then
-					best = c
-				end
-
-			end
-
-		end
-
-	end
-
-	return best
-
-end
-
--- Chọn hướng thoát: trả về (số nấc, trạng thái)
--- "clear"   = hướng ban đầu đã thoáng
--- "side"    = tìm được hướng an toàn lệch ít nhất
--- "trapped" = không hướng nào đủ thoáng, chọn hướng ít tệ nhất
-local function pickStep(trigger)
-
-	local center = AV_K + 1
-
-	if clr[center] >= trigger then
-		return 0, "clear"
-	end
-
-	-- góc lệch NHỎ NHẤT còn an toàn ở mỗi phía (mL = trái, mR = phải)
-	local mL = nil
-	local mR = nil
-
-	for m = 1, AV_K do
-
-		if not mL and clr[center + m] >= trigger then
-			mL = m
-		end
-
-		if not mR and clr[center - m] >= trigger then
-			mR = m
-		end
-
-		if mL and mR then
-			break
-		end
-
-	end
-
-	local side = nil
-
-	if mL and mR then
-
-		-- giữ phía đã né trước đó nếu nó không tệ hơn phía kia quá nhiều
-		if avoidSide == 1 and mL <= mR + avoidStickySteps then
-			side = 1
-		elseif avoidSide == -1 and mR <= mL + avoidStickySteps then
-			side = -1
-		elseif mL < mR then
-			side = 1
-		elseif mR < mL then
-			side = -1
-		elseif clr[center + mL] >= clr[center - mR] then
-			side = 1
-		else
-			side = -1
-		end
-
-	elseif mL then
-
-		side = 1
-
-	elseif mR then
-
-		side = -1
-
-	end
-
-	if side then
-
-		local m = (side == 1) and mL or mR
-		local chosen = m
-
-		-- né dư thêm vài nấc cho chắc (nếu hướng đó vẫn thoáng)
-		for extra = avoidExtraSteps, 1, -1 do
-
-			local mm = m + extra
-
-			if mm <= AV_K and clr[center + side * mm] >= trigger then
-				chosen = mm
-				break
-			end
-
-		end
-
-		return side * chosen, "side"
-
-	end
-
-	-- không có hướng nào đủ thoáng: chọn hướng ít tệ nhất (ưu tiên phía đã né)
-	local bestK = 0
-	local bestScore = -math.huge
-
-	for k = -AV_K, AV_K do
-
-		local score =
-			math.min(clr[center + k], trigger)
-			- math.abs(k) * trigger * 0.01
-
-		if avoidSide ~= 0 and k * avoidSide > 0 then
-			score = score + trigger * 0.04
-		end
-
-		if score > bestScore then
-			bestScore = score
-			bestK = k
-		end
-
-	end
-
-	return bestK, "trapped"
-
-end
-
--- Chạy theo chu kỳ quét (30 lần/giây): nhìn -> nghĩ -> quyết định hướng cần đi
-local function updateAvoidance(seat, now, moveDir, hSpeed, manualSteer)
+--==================================================
+-- ĐI TRÊN TƯỜNG: TÌM BỀ MẶT ĐANG BÁM
+--==================================================
+-- Bắn tia: phía trước theo hướng đi (thấy tường là leo), phía dưới xe (đang bám),
+-- và tia vượt mép (đi hết mép tường thì chuyển sang mặt kế tiếp).
+-- Trả về true nếu xe đang bám bề mặt không phải mặt đất bằng.
+
+local function updateWall(seatCF, dt, now, moveSign)
 
 	local v = vehicle
 
-	if not v then
-		return
+	if not v or not wallEnabled or flyEnabled or now < wallDetachUntil then
+		wallNormal = nil
+		onWall = false
+		return false
 	end
 
-	-- chưa né, hoặc người chơi đang tự bẻ lái: hướng ban đầu = hướng xe đang đi
-	if avoidState == "idle" or manualSteer ~= 0 or not avoidRef then
+	local up = seatCF.UpVector
+	local look = seatCF.LookVector
+	local center = seatCF * v.localCenter
+	local halfH = v.size.Y / 2
 
-		if avoidState ~= "idle" then
-			avoidAngle = 0
-			avoidClearSince = nil
-		end
+	local moveLook = nil
 
-		avoidRef = moveDir
-
+	if moveSign ~= 0 then
+		moveLook = look * moveSign
 	end
 
-	local ref = avoidRef
-	local left = UP:Cross(ref)
+	local target = nil
 
-	local seatCF = seat.CFrame
+	-- tia 1: phía trước theo hướng đang đi
+	if moveLook then
 
-	scanGroundY, scanTopY = getBodyY(seatCF, v)
+		local r =
+			workspace:Raycast(
+				center,
+				moveLook * (v.halfLength + wallContactGap),
+				rayParams
+			)
 
-	local origin =
-		seatCF * Vector3.new(
-			v.localCenter.X,
-			v.rayLocalY,
-			v.localCenter.Z
-		)
-
-	local R = v.radius
-	local frontExtra = v.frontExtra
-
-	-- xe càng nhanh càng phải nhìn xa (cần nhiều quãng đường hơn để quẹo)
-	local trigger =
-		math.clamp(
-			avoidMinTrigger
-			+ hSpeed * avoidTriggerPerSpeed
-			+ hSpeed * hSpeed * avoidTriggerPerSpeedSq,
-			avoidMinTrigger,
-			avoidMaxTrigger
-		)
-
-	local length = trigger + frontExtra + R + 2
-	local cap = trigger * 4
-
-	--================================================
-	-- MẮT 1: hành lang rộng bằng thân xe (5 tia song song)
-	--================================================
-
-	ptN = 0
-
-	for i = -2, 2 do
-
-		local o = origin + left * (i * 0.5 * R)
-		local d = castObstacle(o, ref, length)
-
-		if d then
-			addPoint(o + ref * d - origin, ref, left)
+		if r and r.Normal:Dot(up) < wallSameSurface then
+			target = r.Normal
 		end
 
 	end
 
-	if avoidState == "idle" then
+	-- tia 2: phía dưới xe (theo hướng "xuống" của xe)
+	if not target then
 
-		local clear0 = sweepClear(1, 0, R, cap) - frontExtra
+		local r =
+			workspace:Raycast(
+				center,
+				-up * (halfH + wallContactGap),
+				rayParams
+			)
 
-		if clear0 >= trigger then
-			return   -- đường thoáng, không cần né
-		end
-
-		-- có nguy cơ va chạm -> bật chế độ né
-		avoidState = "avoid"
-		avoidAngle = 0
-		avoidClearSince = nil
-
-		if now - avoidLastActive > avoidSideMemory then
-			avoidSide = 0
+		if r then
+			target = r.Normal
 		end
 
 	end
 
-	avoidLastActive = now
+	-- tia 3: vượt mép (đã mất mặt đang bám) -> tìm mặt kế tiếp nằm phía sau-dưới xe
+	if not target and wallNormal and moveLook then
 
-	--================================================
-	-- MẮT 2: quạt 20 tia quét 2 bên (+-105 độ)
-	--================================================
+		local r =
+			workspace:Raycast(
+				center - up * (halfH + 0.3),
+				-moveLook * (halfH + 10),
+				rayParams
+			)
 
-	for i = 1, FAN_COUNT do
-
-		if i - 1 ~= FAN_MID then
-
-			local dir = ref * fanCos[i] + left * fanSin[i]
-			local d = castObstacle(origin, dir, length)
-
-			if d then
-				addPoint(dir * d, ref, left)
-			end
-
+		if r and r.Normal:Dot(up) < wallSameSurface then
+			target = r.Normal
 		end
 
 	end
 
-	--================================================
-	-- NÃO: đo độ thoáng của từng hướng
-	--================================================
+	if target then
 
-	for k = -AV_K, AV_K do
+		wallLostAt = now
 
-		local i = k + AV_K + 1
-		local c = sweepClear(candCos[i], candSin[i], R, cap) - frontExtra
-
-		clr[i] = (c > 0) and c or 0
-
-	end
-
-	-- hướng xe đang chạy thật sự (so với hướng ban đầu)
-	local psi = signedAngle(ref, moveDir)
-
-	local clearHeading =
-		sweepClear(math.cos(psi), math.sin(psi), R, cap) - frontExtra
-
-	-- sắp đâm trong chưa tới avoidCriticalTime giây = khẩn cấp
-	avoidCritical = clearHeading < avoidCriticalTime * hSpeed + R
-
-	local k, status = pickStep(trigger)
-
-	local newAngle = k * AV_STEP
-
-	if status == "clear" then
-
-		-- hướng ban đầu đã thoáng: chờ ổn định một chút rồi mới quay về
-		avoidClearSince = avoidClearSince or now
-
-		if now - avoidClearSince < avoidClearHold then
-			newAngle = avoidAngle
+		if not wallNormal then
+			wallNormal = up
 		end
 
-		avoidBrake = 1
+		local k = 1 - math.exp(-wallNormalRate * dt)
+		local blended = wallNormal:Lerp(target, k)
 
-	else
-
-		avoidClearSince = nil
-
-		if k ~= 0 then
-			avoidSide = (k > 0) and 1 or -1
-		end
-
-		if status == "side" then
-
-			avoidBrake = 1
-
+		if blended.Magnitude > 0.05 then
+			wallNormal = blended.Unit
 		else
-
-			-- bị kẹt: không hướng nào đủ thoáng -> giảm tốc để khỏi đâm hết tốc lực
-			avoidBrake =
-				math.clamp(
-					clr[k + AV_K + 1] / (trigger * 0.5),
-					0.15,
-					1
-				)
-
+			wallNormal = target
 		end
 
+	elseif wallNormal and now - wallLostAt > wallCoyote then
+
+		wallNormal = nil
+
 	end
 
-	-- cần quẹo thêm thì làm NGAY, quẹo ít lại thì nhả từ từ
-	if newAngle * avoidAngle > 0 and math.abs(newAngle) < math.abs(avoidAngle) then
-		avoidAngle = avoidAngle + (newAngle - avoidAngle) * 0.5
-	else
-		avoidAngle = newAngle
-	end
+	onWall = wallNormal ~= nil and wallNormal.Y < wallFloorY
 
-	-- né xong và xe đã quay lại đúng hướng ban đầu -> thoát chế độ né
-	if status == "clear" and avoidAngle == 0 and math.abs(psi) < math.rad(5) then
-		resetAvoidance()
-	end
-
-end
-
--- Chạy mỗi frame: tốc độ xoay thân xe cần để hướng mũi xe về hướng AI chọn
-local function getAvoidYaw(moveDir, hSpeed)
-
-	local target = rotateY(avoidRef, avoidAngle)
-	local err = signedAngle(moveDir, target)
-
-	local cap =
-		math.clamp(
-			avoidMaxLateralAccel / math.max(hSpeed, 1),
-			avoidMinTurn,
-			avoidMaxTurn
-		)
-
-	-- đang quay về hướng cũ thì lái nhẹ hơn lúc né
-	if avoidAngle == 0 then
-		cap = math.min(cap, avoidReturnTurn)
-	end
-
-	return math.clamp(err * avoidGain, -cap, cap)
+	return onWall
 
 end
 
 --==================================================
--- TÍNH NĂNG 3: TỰ LẬT XE
+-- TỰ LẬT XE
 --==================================================
 
 local flipTimer = 0
@@ -1602,34 +1521,16 @@ local function beginFlip(seat)
 
 	local forward = (heading - normal * heading:Dot(normal)).Unit
 
-	-- các cụm vật lý của xe (thân + bánh nối bằng constraint) để di chuyển đồng loạt
-	local roots = {}
-	local set = {}
-
-	for _, part in ipairs(v.parts) do
-
-		if part.Parent then
-
-			local r = part.AssemblyRootPart
-
-			if r and not set[r] and not r.Anchored then
-				set[r] = true
-				roots[#roots + 1] = r
-			end
-
-		end
-
-	end
-
 	flipAnim = {
 		t = 0,
 		startCF = startCF,
 		targetCF = CFrame.lookAt(targetPos, targetPos + forward, normal),
 		arc = math.clamp(v.size.Magnitude * 0.3, 3, 8),
-		roots = roots
+		roots = getVehicleRoots(v)
 	}
 
-	resetAvoidance()
+	resetWall()
+	flyVy = nil
 
 	return true
 
@@ -1713,18 +1614,96 @@ local function updateAutoFlip(seat, dt, now)
 end
 
 --==================================================
+-- NHẢY
+--==================================================
+
+local jumpCooldownUntil = 0
+
+local function doJump()
+
+	local now = os.clock()
+
+	local v = vehicle
+
+	if not currentSeat or not v or flyEnabled or flipAnim then
+		return
+	end
+
+	if now < jumpCooldownUntil then
+		return
+	end
+
+	jumpCooldownUntil = now + jumpCooldown
+
+	-- v = sqrt(2 x g x h): nhảy đúng độ cao đã chỉnh
+	local g = gravityOverridden and normalGravity or workspace.Gravity
+	local jumpSpeed = math.sqrt(2 * math.max(g, 1) * jumpHeight)
+
+	-- đang bám tường thì bật ra khỏi tường, còn lại nhảy thẳng lên
+	local dir = UP
+
+	if onWall and wallNormal then
+		dir = wallNormal
+	end
+
+	for _, r in ipairs(getVehicleRoots(v)) do
+
+		local lv = r.AssemblyLinearVelocity
+
+		r.AssemblyLinearVelocity =
+			lv + dir * (jumpSpeed - lv:Dot(dir))
+
+	end
+
+	if onWall then
+		wallDetachUntil = now + wallDetachTime
+		resetWall()
+	end
+
+end
+
+jumpButton.InputBegan:Connect(function(input)
+
+	if editMode then
+		return
+	end
+
+	if input.UserInputType == Enum.UserInputType.Touch
+		or input.UserInputType == Enum.UserInputType.MouseButton1 then
+
+		jumpButton.BackgroundColor3 =
+			Color3.fromRGB(0,130,70)
+
+		doJump()
+
+	end
+
+end)
+
+jumpButton.InputEnded:Connect(function(input)
+
+	if input.UserInputType == Enum.UserInputType.Touch
+		or input.UserInputType == Enum.UserInputType.MouseButton1 then
+
+		jumpButton.BackgroundColor3 =
+			Color3.fromRGB(30,30,30)
+
+	end
+
+end)
+
+--==================================================
 -- LÊN / XUỐNG XE
 --==================================================
 
 local function resetDriveAssist()
 
-	resetAvoidance()
+	resetWall()
 
 	flipAnim = nil
 	flipTimer = 0
 	noclipTimer = 0
-	avoidTimer = 0
-	lastThrottle = 0
+	flyVy = nil
 
 end
 
@@ -1736,6 +1715,9 @@ local function onSeatEntered(seat)
 	applyVehicleFilter(vehicle)
 	resetDriveAssist()
 
+	inCar = true
+	refreshControlVisibility()
+
 end
 
 local function onSeatLost(now)
@@ -1744,12 +1726,17 @@ local function onSeatLost(now)
 
 		currentSeat = nil
 		vehicle = nil
-		vehicleRoot = nil
 		leftSeatAt = now
 
 		resetDriveAssist()
 
+		inCar = false
+		refreshControlVisibility()
+
 	end
+
+	-- xuống xe là trả lại trọng lực ngay
+	setZeroGravity(false)
 
 	-- rời xe một lúc thì trả lại va chạm cho mọi vật đã noclip
 	if noclipCount > 0 and now - leftSeatAt > 2 then
@@ -1759,37 +1746,60 @@ local function onSeatLost(now)
 end
 
 --==================================================
--- MENU BẬT/TẮT NÉ VẬT CẢN + NOCLIP
+-- MENU BẬT/TẮT: BAY, ĐI TRÊN TƯỜNG, NOCLIP
 --==================================================
 
-local function setToggleColor(button, enabled)
+local setFly
+local setWall
 
-	if enabled then
+-- Bay và đi trên tường không bật cùng lúc (tránh tranh nhau điều khiển xe)
+setFly = function(enabled)
 
-		button.BackgroundColor3 =
-			Color3.fromRGB(0,130,70)
+	flyEnabled = enabled
+	flyVy = nil
 
-	else
+	setToggleColor(flyButton, enabled)
 
-		button.BackgroundColor3 =
-			Color3.fromRGB(30,30,30)
+	if enabled and wallEnabled then
+		wallEnabled = false
+		resetWall()
+		setToggleColor(wallButton, false)
+	end
 
+	refreshControlVisibility()
+
+end
+
+setWall = function(enabled)
+
+	wallEnabled = enabled
+	resetWall()
+
+	setToggleColor(wallButton, enabled)
+
+	if enabled and flyEnabled then
+		setFly(false)
 	end
 
 end
 
-avoidButton.Activated:Connect(function()
+flyButton.Activated:Connect(function()
 
 	if editMode then
 		return
 	end
 
-	avoidEnabled = not avoidEnabled
-	setToggleColor(avoidButton, avoidEnabled)
+	setFly(not flyEnabled)
 
-	if not avoidEnabled then
-		resetAvoidance()
+end)
+
+wallButton.Activated:Connect(function()
+
+	if editMode then
+		return
 	end
+
+	setWall(not wallEnabled)
 
 end)
 
@@ -1837,36 +1847,326 @@ local function getVehicleSeat()
 end
 
 --==================================================
--- CAR CONTROL + LEFT/RIGHT FIX + HỖ TRỢ LÁI
+-- LÁI XE TRÊN MẶT ĐẤT + BAY
 --==================================================
 
-RunService.Heartbeat:Connect(function(dt)
+local function driveGround(root, seatCF, velocity, dt, manualSteer, yaw)
 
-	local now = os.clock()
+	--================================================
+	-- VẬN TỐC NGANG
+	--================================================
 
-	local seat =
-		getVehicleSeat()
+	local horizontalVelocity =
+		Vector3.new(
+			velocity.X,
+			0,
+			velocity.Z
+		)
 
-	if not seat then
-		onSeatLost(now)
-		return
-	end
+	local targetVelocity =
+		horizontalVelocity
 
-	if seat ~= currentSeat then
-		onSeatEntered(seat)
-	end
+	local forwardDirection =
+		seatCF.LookVector
 
-	if now >= vehicle.nextRefresh then
-		refreshVehicleFilter(vehicle)
+	--================================================
+	-- TIẾN
+	--================================================
+
+	if _G.CarForward then
+
+		local wanted =
+			forwardDirection *
+			currentSpeed
+
+		targetVelocity =
+			horizontalVelocity:Lerp(
+				Vector3.new(
+					wanted.X,
+					0,
+					wanted.Z
+				),
+				math.clamp(
+					acceleration * dt,
+					0,
+					1
+				)
+			)
+
+	--================================================
+	-- LÙI
+	--================================================
+
+	elseif _G.CarBackward then
+
+		local wanted =
+			-forwardDirection *
+			currentSpeed
+
+		targetVelocity =
+			horizontalVelocity:Lerp(
+				Vector3.new(
+					wanted.X,
+					0,
+					wanted.Z
+				),
+				math.clamp(
+					reverseAcceleration * dt,
+					0,
+					1
+				)
+			)
+
+	elseif flyEnabled then
+
+		-- thả ga khi đang bay: xe trôi chậm dần
+		targetVelocity =
+			horizontalVelocity *
+			math.clamp(1 - flyDrag * dt, 0, 1)
+
 	end
 
 	--================================================
-	-- TỰ LẬT XE
+	-- GIỚI HẠN TỐC ĐỘ
 	--================================================
 
-	if updateAutoFlip(seat, dt, now) then
-		return
+	local flatSpeed =
+		targetVelocity.Magnitude
+
+	if flatSpeed > currentSpeed then
+
+		targetVelocity =
+			targetVelocity.Unit *
+			currentSpeed
+
 	end
+
+	--================================================
+	-- LÊN / XUỐNG KHI BAY
+	--================================================
+
+	local vy = velocity.Y
+
+	if flyEnabled then
+
+		local targetVy = 0
+
+		if _G.CarFlyUp and not _G.CarFlyDown then
+			targetVy = flyClimbSpeed
+		elseif _G.CarFlyDown and not _G.CarFlyUp then
+			targetVy = -flyClimbSpeed
+		end
+
+		if flyVy == nil then
+			flyVy = velocity.Y
+		end
+
+		flyVy =
+			flyVy + (targetVy - flyVy) *
+			math.clamp(flyVerticalRate * dt, 0, 1)
+
+		vy = flyVy
+
+	end
+
+	root.AssemblyLinearVelocity =
+		Vector3.new(
+			targetVelocity.X,
+			vy,
+			targetVelocity.Z
+		)
+
+	--================================================
+	-- XOAY XE
+	--================================================
+
+	local angular =
+		root.AssemblyAngularVelocity
+
+	if flyEnabled then
+
+		-- bay: giữ xe luôn thẳng (không chúi, không nghiêng), chỉ xoay trái/phải
+		local up = seatCF.UpVector
+		local axis = up:Cross(UP)
+
+		if up.Y < -0.95 then
+			axis = seatCF.LookVector   -- đang úp ngược: xoay quanh mũi xe cho lật lại
+		end
+
+		local spin = angular.Y * 0.78
+
+		if manualSteer ~= 0 then
+			spin = yaw
+		end
+
+		root.AssemblyAngularVelocity =
+			Vector3.new(
+				axis.X * flyLevelGain,
+				spin,
+				axis.Z * flyLevelGain
+			)
+
+	elseif manualSteer ~= 0 then
+
+		-- Cùng chiều với steer
+		root.AssemblyAngularVelocity =
+			Vector3.new(
+				angular.X,
+				yaw,
+				angular.Z
+			)
+
+	else
+
+		root.AssemblyAngularVelocity =
+			Vector3.new(
+				angular.X,
+				angular.Y * 0.78,
+				angular.Z
+			)
+
+	end
+
+end
+
+--==================================================
+-- LÁI XE TRÊN TƯỜNG / TRẦN / DỐC
+--==================================================
+
+local function driveWall(root, seatCF, velocity, dt, moveSign, manualSteer, yaw)
+
+	local n = wallNormal
+	local up = seatCF.UpVector
+	local look = seatCF.LookVector
+
+	--================================================
+	-- HƯỚNG ĐI DỌC BỀ MẶT
+	--================================================
+
+	local travel = nil
+
+	if moveSign ~= 0 then
+
+		local moveLook = look * moveSign
+		local mv = moveLook - n * moveLook:Dot(n)
+		local mvMag = mv.Magnitude
+
+		-- mũi xe đang chúi thẳng vào (hoặc quay lưng khỏi) bề mặt:
+		-- leo theo hướng "lên" của xe
+		local upT = up - n * up:Dot(n)
+		local fallback = nil
+
+		if upT.Magnitude > 0.05 then
+			fallback = upT.Unit * ((moveLook:Dot(n) < 0) and 1 or -1)
+		end
+
+		if mvMag >= 0.5 or not fallback then
+
+			if mvMag > 0.01 then
+				travel = mv.Unit
+			end
+
+		else
+
+			local w = 1 - mvMag / 0.5
+			local blend = fallback * w
+
+			if mvMag > 0.01 then
+				blend = blend + mv.Unit * (1 - w)
+			end
+
+			if blend.Magnitude > 0.01 then
+				travel = blend.Unit
+			else
+				travel = fallback
+			end
+
+		end
+
+	end
+
+	--================================================
+	-- VẬN TỐC DỌC BỀ MẶT + ÉP SÁT VÀO BỀ MẶT
+	--================================================
+
+	local vN = n * velocity:Dot(n)
+	local vT = velocity - vN
+	local target = vT
+
+	if moveSign ~= 0 then
+
+		if travel then
+
+			local rate = (moveSign > 0) and acceleration or reverseAcceleration
+
+			target =
+				vT:Lerp(
+					travel * currentSpeed,
+					math.clamp(rate * dt, 0, 1)
+				)
+
+		end
+
+	else
+
+		-- thả ga: xe dừng dần
+		target =
+			vT * math.clamp(1 - wallCoastDamp * dt, 0, 1)
+
+	end
+
+	if target.Magnitude > currentSpeed then
+
+		target =
+			target.Unit *
+			currentSpeed
+
+	end
+
+	root.AssemblyLinearVelocity =
+		target - n * wallStickSpeed
+
+	--================================================
+	-- XOAY XE THEO BỀ MẶT + LÁI TRÁI/PHẢI
+	--================================================
+
+	local axis = up:Cross(n)
+	local s = axis.Magnitude
+	local c = up:Dot(n)
+
+	local correction = Vector3.zero
+
+	if s > 0.001 then
+
+		local angle = math.atan2(s, c)
+
+		correction =
+			(axis / s) *
+			math.min(angle * wallAlignGain, wallAlignMax)
+
+	elseif c < 0 then
+
+		-- xe úp ngược hẳn so với bề mặt: lật qua mũi xe
+		correction = look * wallAlignMax
+
+	end
+
+	local spin = Vector3.zero
+
+	if manualSteer ~= 0 then
+		spin = n * yaw
+	end
+
+	root.AssemblyAngularVelocity =
+		correction + spin
+
+end
+
+--==================================================
+-- MỖI FRAME: ĐIỀU KHIỂN XE
+--==================================================
+
+local function driveStep(seat, dt, now)
 
 	--================================================
 	-- ROOT PART + VẬN TỐC
@@ -1874,8 +2174,6 @@ RunService.Heartbeat:Connect(function(dt)
 
 	local root =
 		seat.AssemblyRootPart or seat
-
-	vehicleRoot = root
 
 	local velocity =
 		root.AssemblyLinearVelocity
@@ -1919,12 +2217,14 @@ RunService.Heartbeat:Connect(function(dt)
 
 	end
 
-	-- đổi tiến <-> lùi thì bỏ trạng thái né cũ
-	if throttle ~= 0 and lastThrottle ~= 0 and throttle ~= lastThrottle then
-		resetAvoidance()
-	end
+	-- hướng đi theo nút (giống phần tính vận tốc: tiến được ưu tiên hơn lùi)
+	local moveSign = 0
 
-	lastThrottle = throttle
+	if _G.CarForward then
+		moveSign = 1
+	elseif _G.CarBackward then
+		moveSign = -1
+	end
 
 	--================================================
 	-- HƯỚNG ĐI CỦA XE
@@ -1949,7 +2249,38 @@ RunService.Heartbeat:Connect(function(dt)
 	end
 
 	--================================================
-	-- NOCLIP (quét trước để mắt AI không coi vật đã xuyên là vật cản)
+	-- ĐI TRÊN TƯỜNG: tìm bề mặt đang bám
+	--================================================
+
+	local wallDriving = false
+
+	if flipAnim then
+		onWall = false
+	else
+		wallDriving = updateWall(seatCF, dt, now, moveSign)
+	end
+
+	-- bay / bám tường thì tắt trọng lực, xuống đất thường thì trả lại
+	setZeroGravity(flyEnabled or wallDriving)
+
+	--================================================
+	-- TỰ LẬT XE (không lật khi đang bám tường)
+	--================================================
+
+	if flipAnim or not wallDriving then
+
+		if updateAutoFlip(seat, dt, now) then
+			return
+		end
+
+	else
+
+		flipTimer = 0
+
+	end
+
+	--================================================
+	-- NOCLIP
 	--================================================
 
 	noclipTimer = noclipTimer + dt
@@ -1974,104 +2305,26 @@ RunService.Heartbeat:Connect(function(dt)
 	end
 
 	--================================================
-	-- MẮT AI NÉ VẬT CẢN
-	--================================================
-
-	local canAvoid =
-		avoidEnabled and moveDir ~= nil and throttle ~= 0 and not tilted
-
-	if canAvoid then
-
-		avoidTimer = avoidTimer + dt
-
-		if avoidTimer >= avoidInterval then
-
-			avoidTimer = 0
-
-			local ok, err =
-				pcall(
-					updateAvoidance,
-					seat,
-					now,
-					moveDir,
-					hSpeed,
-					manualSteer
-				)
-
-			if not ok then
-
-				-- mắt AI gặp lỗi bất ngờ: tự tắt, xe vẫn lái bình thường
-				avoidEnabled = false
-				setToggleColor(avoidButton, false)
-				resetAvoidance()
-				warn("[MatAI] loi: " .. tostring(err))
-
-			end
-
-		end
-
-	elseif avoidState ~= "idle" then
-
-		resetAvoidance()
-
-	end
-
-	--================================================
-	-- QUẸO (lái tay + AI)
+	-- QUẸO
 	--================================================
 
 	local yaw = 0
-	local steerFloat = 0
-	local assist = false
 
 	if manualSteer ~= 0 then
 
-		yaw = manualSteer * getTurnRate(hSpeed)
-		steerFloat = manualSteer
+		local speedForTurn = hSpeed
 
-	end
-
-	if canAvoid and avoidState ~= "idle" and avoidRef then
-
-		assist = true
-
-		local autoYaw = getAvoidYaw(moveDir, hSpeed)
-		local useAuto
-
-		if manualSteer == 0 then
-
-			useAuto = true
-
-		elseif manualSteer * autoYaw > 0 then
-
-			-- cùng chiều với người chơi: lấy bên nào bẻ gắt hơn
-			useAuto = math.abs(autoYaw) > math.abs(yaw)
-
-		else
-
-			-- ngược chiều người chơi: chỉ giành lái khi sắp đâm
-			useAuto = avoidCritical
-
+		if wallDriving then
+			speedForTurn = velocity.Magnitude
 		end
 
-		if useAuto then
-			yaw = autoYaw
-			steerFloat = math.clamp(autoYaw / 2, -1, 1)
-		end
+		yaw = manualSteer * getTurnRate(speedForTurn)
 
-	end
-
-	local steer = 0
-
-	if steerFloat > 0.1 then
-		steer = 1
-	elseif steerFloat < -0.1 then
-		steer = -1
 	end
 
 	-- VehicleSeat
-	seat.SteerFloat = steerFloat
-	seat.Steer = steer
+	seat.SteerFloat = manualSteer
+	seat.Steer = manualSteer
 
 	--================================================
 	-- TIẾN / LÙI
@@ -2089,133 +2342,68 @@ RunService.Heartbeat:Connect(function(dt)
 	seat.TurnSpeed = turnPower
 
 	--================================================
-	-- VẬN TỐC
+	-- DI CHUYỂN
 	--================================================
 
-	local horizontalVelocity =
-		Vector3.new(
-			velocity.X,
-			0,
-			velocity.Z
-		)
+	if wallDriving then
 
-	local targetVelocity =
-		horizontalVelocity
-
-	local forwardDirection =
-		seatCF.LookVector
-
-	local forwardRate = acceleration
-	local reverseRate = reverseAcceleration
-	local wantedSpeed = currentSpeed
-
-	-- đang né: hướng chạy bám theo mũi xe nhanh hơn để xe quẹo thật sự
-	if assist then
-		forwardRate = math.max(acceleration, avoidGrip)
-		reverseRate = math.max(reverseAcceleration, avoidGrip)
-		wantedSpeed = currentSpeed * avoidBrake
-	end
-
-	--================================================
-	-- TIẾN
-	--================================================
-
-	if _G.CarForward then
-
-		local wanted =
-			forwardDirection *
-			wantedSpeed
-
-		targetVelocity =
-			horizontalVelocity:Lerp(
-				Vector3.new(
-					wanted.X,
-					0,
-					wanted.Z
-				),
-				math.clamp(
-					forwardRate * dt,
-					0,
-					1
-				)
-			)
-
-	--================================================
-	-- LÙI
-	--================================================
-
-	elseif _G.CarBackward then
-
-		local wanted =
-			-forwardDirection *
-			wantedSpeed
-
-		targetVelocity =
-			horizontalVelocity:Lerp(
-				Vector3.new(
-					wanted.X,
-					0,
-					wanted.Z
-				),
-				math.clamp(
-					reverseRate * dt,
-					0,
-					1
-				)
-			)
-
-	end
-
-	--================================================
-	-- GIỚI HẠN TỐC ĐỘ
-	--================================================
-
-	local flatSpeed =
-		targetVelocity.Magnitude
-
-	if flatSpeed > currentSpeed then
-
-		targetVelocity =
-			targetVelocity.Unit *
-			currentSpeed
-
-	end
-
-	root.AssemblyLinearVelocity =
-		Vector3.new(
-			targetVelocity.X,
-			velocity.Y,
-			targetVelocity.Z
-		)
-
-	--================================================
-	-- XOAY XE
-	--================================================
-
-	if math.abs(yaw) > 0.02 then
-
-		local angular =
-			root.AssemblyAngularVelocity
-
-		-- Cùng chiều với steer
-		root.AssemblyAngularVelocity =
-			Vector3.new(
-				angular.X,
-				yaw,
-				angular.Z
-			)
+		driveWall(root, seatCF, velocity, dt, moveSign, manualSteer, yaw)
 
 	else
 
-		local angular =
-			root.AssemblyAngularVelocity
+		driveGround(root, seatCF, velocity, dt, manualSteer, yaw)
 
-		root.AssemblyAngularVelocity =
-			Vector3.new(
-				angular.X,
-				angular.Y * 0.78,
-				angular.Z
-			)
+	end
+
+end
+
+--==================================================
+-- CAR CONTROL
+--==================================================
+
+local errorShown = false
+
+RunService.Heartbeat:Connect(function(dt)
+
+	local now = os.clock()
+
+	local seat =
+		getVehicleSeat()
+
+	if not seat then
+		onSeatLost(now)
+		return
+	end
+
+	if seat ~= currentSeat then
+		onSeatEntered(seat)
+	end
+
+	if now >= vehicle.nextRefresh then
+		refreshVehicleFilter(vehicle)
+	end
+
+	local ok, err = pcall(driveStep, seat, dt, now)
+
+	if not ok then
+
+		-- lỗi bất ngờ: tắt bay/đi tường, trả trọng lực để xe và nhân vật vẫn bình thường
+		if flyEnabled then
+			setFly(false)
+		end
+
+		if wallEnabled then
+			setWall(false)
+		end
+
+		setZeroGravity(false)
+
+		if not errorShown then
+
+			errorShown = true
+			warn("[MobileCarController] loi: " .. tostring(err))
+
+		end
 
 	end
 
