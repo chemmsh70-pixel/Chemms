@@ -19,14 +19,13 @@ local currentSpeed = 100
 local acceleration = 5
 local reverseAcceleration = 4
 
--- Tốc độ quẹo (chỉnh bằng menu 🔄)
+-- Tốc độ xoay xe (chỉnh bằng menu 🔄): luôn xoay đúng tốc độ này, đứng yên hay đang chạy đều như nhau
 local turnPower = 2.8
-local minTurnPower = 0.8
 local minTurnInput = 0.5
 local maxTurnInput = 60
 
--- giữ đúng tỉ lệ cũ: tốc độ quẹo tối thiểu = turnPower x tỉ lệ này
-local turnMinRatio = minTurnPower / turnPower
+-- chạy chậm hơn mức này (studs/giây) thì xoay thẳng thân xe cho đúng tốc độ, bánh xe không cản được
+local standTurnSpeed = 18
 
 local editMode = false
 local inCar = false
@@ -60,11 +59,15 @@ local wallEnabled = false
 local wallContactGap = 3                -- mũi/bụng xe cách bề mặt trong khoảng này thì bắt đầu bám (studs)
 local wallSameSurface = 0.95            -- bề mặt gần như cùng hướng với xe = cùng một mặt, không đổi
 local wallFloorY = 0.9                  -- bề mặt thoải hơn mức này = mặt đất thường, lái như cũ
-local wallStickSpeed = 20               -- lực ép xe sát vào tường (studs/giây)
-local wallAlignGain = 10                -- xe xoay theo bề mặt nhanh cỡ nào
+local wallHoverGap = 1.2                -- xe lơ lửng cách bề mặt khoảng này (studs): không cọ vào tường nên không rung
+local wallHoldRate = 40                 -- giữ xe cứng đúng tư thế/khoảng cách (càng lớn càng chắc)
+local wallApproachSpeed = 12            -- tốc độ lại gần bề mặt khi chưa bám tới (studs/giây)
+local wallSnapAngle = 0.21              -- lệch nhỏ hơn ~12 độ thì giữ xe cứng, lệch nhiều thì xoay mượt bằng vật lý
+local wallAlignGain = 10                -- xe xoay theo bề mặt nhanh cỡ nào (khi lệch nhiều)
 local wallAlignMax = 7                  -- tốc độ xoay tối đa khi xe xoay theo bề mặt (rad/giây)
 local wallCoastDamp = 1.5               -- thả ga trên tường thì xe dừng dần
 local wallNormalRate = 14               -- độ mượt khi chuyển từ mặt này sang mặt khác
+local wallNoiseRate = 4                 -- tường gồ ghề chỉ lệch nhẹ thì làm mượt kỹ để xe khỏi rung
 local wallCoyote = 0.25                 -- mất bề mặt tạm thời bao lâu thì mới tính là rơi (giây)
 local wallDetachTime = 0.4              -- sau khi nhảy khỏi tường, không bám lại trong khoảng này (giây)
 
@@ -827,21 +830,9 @@ local function flatten(v)
 
 end
 
--- Tốc độ xoay thân xe khi lái tay (đúng công thức cũ, nhưng theo menu 🔄)
-local function getTurnRate(speed)
-
-	local speedFactor =
-		math.clamp(
-			speed / math.max(currentSpeed,1),
-			0.15,
-			1
-		)
-
-	return math.max(
-		turnPower * turnMinRatio,
-		turnPower * speedFactor
-	)
-
+-- Tốc độ xoay thân xe khi lái tay: luôn bằng turnPower (menu 🔄), không phụ thuộc tốc độ xe
+local function getTurnRate()
+	return turnPower
 end
 
 --==================================================
@@ -1044,20 +1035,6 @@ local function measureVehicle(seat)
 
 end
 
--- Làm mới danh sách phụ tùng định kỳ (phòng khi game gắn thêm bộ phận vào xe)
-local function refreshVehicleFilter(v)
-
-	local parts, model = collectVehicleParts(v.seat)
-
-	v.parts = parts
-	v.model = model
-	v.filter = buildFilter(parts, model)
-	v.nextRefresh = os.clock() + 4
-
-	applyVehicleFilter(v)
-
-end
-
 -- Các cụm vật lý của xe (thân + bánh nối bằng constraint) để di chuyển/nhảy đồng loạt
 local function getVehicleRoots(v)
 
@@ -1080,6 +1057,82 @@ local function getVehicleRoots(v)
 	end
 
 	return roots
+
+end
+
+-- Làm mới danh sách phụ tùng định kỳ (phòng khi game gắn thêm bộ phận vào xe)
+local function refreshVehicleFilter(v)
+
+	local parts, model = collectVehicleParts(v.seat)
+
+	v.parts = parts
+	v.model = model
+	v.filter = buildFilter(parts, model)
+	v.roots = getVehicleRoots(v)
+	v.nextRefresh = os.clock() + 4
+
+	applyVehicleFilter(v)
+
+end
+
+-- Danh sách cụm vật lý còn hợp lệ (bỏ cụm nào không còn là gốc để khỏi di chuyển 2 lần)
+local function activeRoots(v)
+
+	local list = {}
+
+	for _, r in ipairs(v.roots or {}) do
+
+		if r.Parent and r.AssemblyRootPart == r then
+			list[#list + 1] = r
+		end
+
+	end
+
+	return list
+
+end
+
+-- Di chuyển/xoay cứng cả xe (thân + bánh) bằng một phép biến đổi chung
+local function transformRoots(roots, delta)
+
+	local old = {}
+
+	for i, r in ipairs(roots) do
+		old[i] = r.CFrame
+	end
+
+	for i, r in ipairs(roots) do
+		r.CFrame = delta * old[i]
+	end
+
+end
+
+local function setRootsVelocity(roots, vel)
+
+	for _, r in ipairs(roots) do
+		r.AssemblyLinearVelocity = vel
+	end
+
+end
+
+-- Xoay thẳng thân xe quanh trục đứng (dùng khi đứng yên/chạy chậm):
+-- xoay đúng tốc độ mỗi khung hình, ma sát bánh xe và FPS thấp không làm xe xoay chậm lại
+local function spinVehicle(seatCF, angle)
+
+	local v = vehicle
+
+	if not v then
+		return
+	end
+
+	local center = seatCF * v.localCenter
+
+	local delta =
+		CFrame.new(center)
+		* CFrame.fromAxisAngle(UP, angle)
+		* CFrame.new(-center)
+
+	transformRoots(activeRoots(v), delta)
 
 end
 
@@ -1349,6 +1402,7 @@ end
 local flyVy = nil              -- vận tốc lên/xuống đang ra lệnh khi bay
 
 local wallNormal = nil         -- hướng "lên" của bề mặt đang bám (đã làm mượt)
+local wallPlaneDist = nil      -- khoảng cách vuông góc từ tâm xe tới bề mặt (nil = chưa đo được)
 local wallLostAt = 0
 local wallDetachUntil = 0
 local onWall = false           -- true = đang bám tường/dốc/trần (không phải mặt đất bằng)
@@ -1356,6 +1410,7 @@ local onWall = false           -- true = đang bám tường/dốc/trần (khôn
 local function resetWall()
 
 	wallNormal = nil
+	wallPlaneDist = nil
 	onWall = false
 	wallLostAt = 0
 
@@ -1374,6 +1429,7 @@ local function updateWall(seatCF, dt, now, moveSign)
 
 	if not v or not wallEnabled or flyEnabled or now < wallDetachUntil then
 		wallNormal = nil
+		wallPlaneDist = nil
 		onWall = false
 		return false
 	end
@@ -1390,6 +1446,7 @@ local function updateWall(seatCF, dt, now, moveSign)
 	end
 
 	local target = nil
+	local planeDist = nil
 
 	-- tia 1: phía trước theo hướng đang đi
 	if moveLook then
@@ -1407,7 +1464,7 @@ local function updateWall(seatCF, dt, now, moveSign)
 
 	end
 
-	-- tia 2: phía dưới xe (theo hướng "xuống" của xe)
+	-- tia 2: phía dưới xe (theo hướng "xuống" của xe), đo luôn khoảng cách tới bề mặt
 	if not target then
 
 		local r =
@@ -1419,6 +1476,7 @@ local function updateWall(seatCF, dt, now, moveSign)
 
 		if r then
 			target = r.Normal
+			planeDist = (center - r.Position):Dot(r.Normal)
 		end
 
 	end
@@ -1439,6 +1497,8 @@ local function updateWall(seatCF, dt, now, moveSign)
 
 	end
 
+	wallPlaneDist = planeDist
+
 	if target then
 
 		wallLostAt = now
@@ -1447,7 +1507,14 @@ local function updateWall(seatCF, dt, now, moveSign)
 			wallNormal = up
 		end
 
-		local k = 1 - math.exp(-wallNormalRate * dt)
+		-- chỉ lệch nhẹ (mặt gồ ghề): làm mượt kỹ cho xe khỏi rung; đổi sang mặt khác: bám nhanh
+		local rate = wallNormalRate
+
+		if wallNormal:Dot(target) > 0.94 then
+			rate = wallNoiseRate
+		end
+
+		local k = 1 - math.exp(-rate * math.min(dt, 0.2))
 		local blended = wallNormal:Lerp(target, k)
 
 		if blended.Magnitude > 0.05 then
@@ -1711,6 +1778,7 @@ local function onSeatEntered(seat)
 
 	currentSeat = seat
 	vehicle = measureVehicle(seat)
+	vehicle.roots = getVehicleRoots(vehicle)
 
 	applyVehicleFilter(vehicle)
 	resetDriveAssist()
@@ -1850,7 +1918,7 @@ end
 -- LÁI XE TRÊN MẶT ĐẤT + BAY
 --==================================================
 
-local function driveGround(root, seatCF, velocity, dt, manualSteer, yaw)
+local function driveGround(root, seatCF, velocity, dt, manualSteer, yaw, hSpeed)
 
 	--================================================
 	-- VẬN TỐC NGANG
@@ -1983,6 +2051,13 @@ local function driveGround(root, seatCF, velocity, dt, manualSteer, yaw)
 	local angular =
 		root.AssemblyAngularVelocity
 
+	-- đứng yên / chạy chậm: xoay thẳng thân xe đúng tốc độ (bánh xe và FPS thấp không làm chậm)
+	local standing = manualSteer ~= 0 and hSpeed < standTurnSpeed
+
+	if standing then
+		spinVehicle(seatCF, yaw * math.min(dt, 0.2))
+	end
+
 	if flyEnabled then
 
 		-- bay: giữ xe luôn thẳng (không chúi, không nghiêng), chỉ xoay trái/phải
@@ -1993,17 +2068,19 @@ local function driveGround(root, seatCF, velocity, dt, manualSteer, yaw)
 			axis = seatCF.LookVector   -- đang úp ngược: xoay quanh mũi xe cho lật lại
 		end
 
+		local levelRate = math.min(flyLevelGain, 0.6 / math.min(dt, 0.2))
+
 		local spin = angular.Y * 0.78
 
 		if manualSteer ~= 0 then
-			spin = yaw
+			spin = standing and 0 or yaw
 		end
 
 		root.AssemblyAngularVelocity =
 			Vector3.new(
-				axis.X * flyLevelGain,
+				axis.X * levelRate,
 				spin,
-				axis.Z * flyLevelGain
+				axis.Z * levelRate
 			)
 
 	elseif manualSteer ~= 0 then
@@ -2012,7 +2089,7 @@ local function driveGround(root, seatCF, velocity, dt, manualSteer, yaw)
 		root.AssemblyAngularVelocity =
 			Vector3.new(
 				angular.X,
-				yaw,
+				standing and 0 or yaw,
 				angular.Z
 			)
 
@@ -2032,12 +2109,20 @@ end
 --==================================================
 -- LÁI XE TRÊN TƯỜNG / TRẦN / DỐC
 --==================================================
+-- Xe lơ lửng cách bề mặt một chút (không cọ vào tường nên không rung), đã thẳng hàng
+-- thì được giữ cứng bằng cách đặt lại tư thế mỗi khung hình. Điều khiển giống trên mặt đất:
+-- ▲▼ tiến lùi theo mũi xe, ←→ xoay quanh bề mặt.
 
 local function driveWall(root, seatCF, velocity, dt, moveSign, manualSteer, yaw)
 
+	local v = vehicle
 	local n = wallNormal
 	local up = seatCF.UpVector
 	local look = seatCF.LookVector
+	local center = seatCF * v.localCenter
+	local halfH = v.size.Y / 2
+	local stepDt = math.min(dt, 0.2)
+	local roots = activeRoots(v)
 
 	--================================================
 	-- HƯỚNG ĐI DỌC BỀ MẶT
@@ -2086,11 +2171,10 @@ local function driveWall(root, seatCF, velocity, dt, moveSign, manualSteer, yaw)
 	end
 
 	--================================================
-	-- VẬN TỐC DỌC BỀ MẶT + ÉP SÁT VÀO BỀ MẶT
+	-- VẬN TỐC DỌC BỀ MẶT
 	--================================================
 
-	local vN = n * velocity:Dot(n)
-	local vT = velocity - vN
+	local vT = velocity - n * velocity:Dot(n)
 	local target = vT
 
 	if moveSign ~= 0 then
@@ -2123,8 +2207,25 @@ local function driveWall(root, seatCF, velocity, dt, moveSign, manualSteer, yaw)
 
 	end
 
-	root.AssemblyLinearVelocity =
-		target - n * wallStickSpeed
+	--================================================
+	-- KHOẢNG CÁCH VỚI BỀ MẶT
+	--================================================
+
+	local standoff = halfH + wallHoverGap
+	local err = nil
+
+	if wallPlaneDist then
+		err = wallPlaneDist - standoff
+	end
+
+	-- chưa tới bề mặt thì lại gần dần, đã đúng khoảng cách thì không đẩy gì thêm
+	local approach = Vector3.zero
+
+	if err == nil then
+		approach = -n * wallApproachSpeed
+	elseif err > 0.5 then
+		approach = -n * math.min(err * 6, wallApproachSpeed)
+	end
 
 	--================================================
 	-- XOAY XE THEO BỀ MẶT + LÁI TRÁI/PHẢI
@@ -2133,32 +2234,66 @@ local function driveWall(root, seatCF, velocity, dt, moveSign, manualSteer, yaw)
 	local axis = up:Cross(n)
 	local s = axis.Magnitude
 	local c = up:Dot(n)
+	local angle = math.atan2(s, c)
 
-	local correction = Vector3.zero
+	local axisDir = nil
 
 	if s > 0.001 then
-
-		local angle = math.atan2(s, c)
-
-		correction =
-			(axis / s) *
-			math.min(angle * wallAlignGain, wallAlignMax)
-
+		axisDir = axis / s
 	elseif c < 0 then
+		axisDir = look   -- xe úp ngược hẳn so với bề mặt: lật qua mũi xe
+	end
 
-		-- xe úp ngược hẳn so với bề mặt: lật qua mũi xe
-		correction = look * wallAlignMax
+	if angle < wallSnapAngle then
+
+		-- đã gần thẳng hàng: giữ xe cứng, đặt lại tư thế + khoảng cách mỗi khung hình
+		local hold = 1 - math.exp(-wallHoldRate * stepDt)
+
+		local rot = CFrame.fromAxisAngle(n, yaw * stepDt)
+
+		if axisDir then
+			rot = CFrame.fromAxisAngle(axisDir, angle * hold) * rot
+		end
+
+		local shift = Vector3.zero
+
+		if err then
+			shift = -n * math.clamp(err * hold, -1.5, 1.5)
+		end
+
+		local delta =
+			CFrame.new(shift)
+			* CFrame.new(center)
+			* rot
+			* CFrame.new(-center)
+
+		transformRoots(roots, delta)
+
+		root.AssemblyAngularVelocity = Vector3.zero
+
+	else
+
+		-- còn lệch nhiều (đang chuyển sang mặt khác): xoay mượt bằng vật lý
+		local rate = math.min(wallAlignGain, 0.6 / stepDt)
+
+		local correction = Vector3.zero
+
+		if axisDir then
+			correction = axisDir * math.min(angle * rate, wallAlignMax)
+		end
+
+		local spin = Vector3.zero
+
+		if manualSteer ~= 0 then
+			spin = n * yaw
+		end
+
+		root.AssemblyAngularVelocity = correction + spin
 
 	end
 
-	local spin = Vector3.zero
-
-	if manualSteer ~= 0 then
-		spin = n * yaw
-	end
-
-	root.AssemblyAngularVelocity =
-		correction + spin
+	-- cả thân xe và bánh cùng một vận tốc cho khỏi giằng nhau
+	setRootsVelocity(roots, target + approach)
 
 end
 
@@ -2311,15 +2446,7 @@ local function driveStep(seat, dt, now)
 	local yaw = 0
 
 	if manualSteer ~= 0 then
-
-		local speedForTurn = hSpeed
-
-		if wallDriving then
-			speedForTurn = velocity.Magnitude
-		end
-
-		yaw = manualSteer * getTurnRate(speedForTurn)
-
+		yaw = manualSteer * getTurnRate()
 	end
 
 	-- VehicleSeat
@@ -2351,7 +2478,7 @@ local function driveStep(seat, dt, now)
 
 	else
 
-		driveGround(root, seatCF, velocity, dt, manualSteer, yaw)
+		driveGround(root, seatCF, velocity, dt, manualSteer, yaw, hSpeed)
 
 	end
 
